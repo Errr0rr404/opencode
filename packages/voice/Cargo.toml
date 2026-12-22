@@ -1,0 +1,22 @@
+[package]
+name = "opencode-voice"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "The voice side of a call with an OpenCode session"
+
+[workspace]
+
+[dependencies]
+aws-config = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio", "sso", "credentials-process"] }
+aws-sdk-bedrockruntime = { version = "1.161", default-features = false, features = ["default-https-client", "rt-tokio"] }
+base64 = "0.22"
+cpal = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sherpa-onnx = "2.0.4"
+sonora = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tungstenite = { version = "0.28", features = ["rustls-tls-native-roots"] }
+ureq = { version = "3", features = ["json"] }
