@@ -135,7 +135,8 @@ Without `--bedrock` the same command tests the voice on this computer.
 - The voice on this computer speaks English, with one voice. The recogniser knows 25 European languages, but the call's own phrases are English.
 - Recognition makes mistakes, mostly with file names and symbols. Read the caption before you trust a request with a name in it.
 - The app removes its own voice from the microphone, but headphones are safer than loud speakers.
-- It needs about 870 MB of disk. The reply is slower when the computer is very busy.
+- It needs about 870 MB of disk.
+- The voice adds about one second to the model's own time. We played 28 recorded requests to an M6 Mac mini that was also doing other work, three times, and could measure 23 turns each time. The median was 1.00, 1.27 and 1.01 seconds, and nine in ten turns were under 2.1, 14.7 and 1.1 seconds. The middle run was made while the computer was badly overloaded, so expect long waits then. The first words, such as "On it.", come after about 0.7 seconds.
 - One call at a time. Dictation and a call cannot run together.
 - Questions and approvals are answered on the screen only.
 - Bedrock limits one connection to 8 minutes. The call reconnects by itself and tells the new connection what was said.
@@ -164,8 +165,11 @@ To make the DMG (needs Xcode's command line tools, Node, and both Rust targets, 
 
 ```sh
 cd packages/desktop
-OPENCODE_CLI_VERSION=0.0.0-dev-1582 apps/desktop/scripts/call-dmg.sh ~/call-dmg 2.6.6-call.1
+OPENCODE_CLI_VERSION=0.0.0-dev-1582 CALL_DMG_LABEL=dev-2026-12-22 \
+  apps/desktop/scripts/call-dmg.sh ~/call-dmg 2.6.6-dev.20261222
 ```
+
+The app reports the version (it has to look like one, so the number in front stays), and the file is named after the label.
 
 `OPENCODE_CLI_VERSION` is the OpenCode server that goes into the app, a published version of `@opencode/cli-darwin-arm64`. Take one from about the same day as the upstream commit. The script builds the app for each chip and joins them; with `CALL_DMG_CLEAN=1` it needs about 3 GB of disk at a time.
 
@@ -175,7 +179,7 @@ Another voice provider is one more implementation of the `Provider` trait in `pa
 
 ## Follow the original project
 
-This branch, `feat/voice-call`, is based on [`7af9a984b9`](https://github.com/anomalyco/opencode/commit/7af9a984b9f813b5f8fd41073429cdc5cbb9b5f8) of `anomalyco/opencode`'s `dev` branch (22 December 2026). To bring it up to date:
+This branch, `feat/voice-call`, is based on [`1970d8aa23`](https://github.com/anomalyco/opencode/commit/1970d8aa23d2a8c49a097111984905664a1bc880) of `anomalyco/opencode`'s `dev` branch (22 December 2026). To bring it up to date:
 
 1. Fetch and merge. A shallow clone needs its history first (`git fetch --unshallow`).
 

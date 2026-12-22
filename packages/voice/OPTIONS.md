@@ -7,7 +7,7 @@ The person we build for has one way out: AWS, through a company gateway. The ses
 | | 1. Fully local | 2. Bedrock speech-to-speech | 3. Mix: Transcribe + Polly |
 |---|---|---|---|
 | What runs | Silero VAD, Parakeet speech-to-text and Pocket TTS on the CPU | Amazon Nova 2.5 Sonic hears, talks and calls the session as a tool | Amazon turns speech into text and text into speech; our code runs the call |
-| Delay | LOCAL_DELAY | 1.39 s median for Nova 2 Sonic (S, [report, table 13][nova]); no figure found for 2.5. It waits 1.5 to 2 s of silence before it takes its turn ([S][turn]) | No figure found. E: 0.8 to 1.5 s, two network services in a row |
+| Delay | 0.70 s to its first words ("On it."), 1.0 s to the session's own answer (M, medians of 23 recorded turns, on a Mac busy with other work; much slower when it is overloaded) | 1.39 s median for Nova 2 Sonic (S, [report, table 13][nova]); no figure found for 2.5. It waits 1.5 to 2 s of silence before it takes its turn ([S][turn]) | No figure found. E: 0.8 to 1.5 s, two network services in a row |
 | Quality | Clear and natural English voice; plain recognition. The call side follows rules, it does not chat | Best conversation: it can chat, rephrase and answer while the session works | Good recognition and good voices; same rules as local |
 | Cost per hour of talk | $0 | About $0.80 plus text tokens (E: half the hour spoken by the model, at an [unofficial][tok] 25 tokens a second) | About $1.00 to $1.40 (E: $0.60 Transcribe, plus 27,000 characters of Polly neural or generative) |
 | Download | 871 MB, once | Nothing | Nothing |
@@ -50,7 +50,7 @@ OpenCode's server already brokers realtime voice sessions for OpenAI, xAI and Ge
 
 ## Choice
 
-1. **Local is the default.** It is the only option that works for every AWS-only user, whatever their gateway allows. It needs no account, costs nothing, sends no audio anywhere, and is the fastest.
+1. **Local is the default.** It is the only option that works for every AWS-only user, whatever their gateway allows. It needs no account, costs nothing, sends no audio anywhere, and is the fastest we could measure or find a figure for.
 2. **Bedrock speech-to-speech is the second provider**, for people whose AWS access allows it and who want a voice that can chat. Both transports are built and tested against a fake server; neither has been run against real AWS yet.
 3. **The mix is not built.** It costs more than option 2, adds two services, and fails on the gateways we care about most.
 
