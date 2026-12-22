@@ -140,7 +140,7 @@ Without `--bedrock` the same command tests the voice on this computer.
 - Questions and approvals are answered on the screen only.
 - Bedrock limits one connection to 8 minutes. The call reconnects by itself and tells the new connection what was said.
 - Calls are not available in the browser version.
-- Not tested yet: a real call to Bedrock or through a real gateway (both were built against a fake server), and a real microphone (calls were tested with recorded speech).
+- Not tested yet: a real call to Bedrock or through a real gateway (both were built against a fake server), a real microphone (calls were tested with recorded speech), and the app on an Intel Mac (that half is built, but it was never run).
 
 ## Build it
 

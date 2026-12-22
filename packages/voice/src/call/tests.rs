@@ -275,6 +275,40 @@ fn a_dropped_connection_is_announced() {
 }
 
 #[test]
+fn an_answer_lost_with_the_connection_is_not_waited_for() {
+    let mut rig = Rig::new(Voice::Reads);
+    rig.user("Fix the parser.");
+    rig.server(ServerEvent::Disconnected);
+    rig.log.clear();
+    rig.server(ServerEvent::Connected { working: false });
+    assert_eq!(rig.said().len(), 1);
+    assert!(rig.said()[0].contains("may have missed the answer"));
+    rig.log.clear();
+    rig.wait(60_000);
+    assert!(rig.said().is_empty());
+
+    // Still at work: the rest of the answer arrives as usual.
+    rig.user("And the lexer.");
+    rig.server(ServerEvent::Disconnected);
+    rig.log.clear();
+    rig.server(ServerEvent::Connected { working: true });
+    assert!(rig.said().is_empty());
+}
+
+#[test]
+fn a_second_request_is_not_left_in_silence() {
+    let mut rig = Rig::new(Voice::Reads);
+    rig.user("Fix the parser.");
+    rig.server(ServerEvent::Started);
+    rig.reply("The parser is fixed.");
+    rig.server(ServerEvent::Succeeded);
+    rig.user("Now the lexer.");
+    rig.log.clear();
+    rig.wait(20_000);
+    assert_eq!(rig.said(), ["Still thinking."]);
+}
+
+#[test]
 fn a_conversing_provider_gets_news_in_batches_and_cannot_approve() {
     let mut rig = Rig::new(Voice::Converses);
     rig.send(Input::PlayStarted(9));

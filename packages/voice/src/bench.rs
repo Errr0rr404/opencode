@@ -28,7 +28,7 @@ pub struct Turn {
     pub early: bool,
     /// End of speech until the request reached the session.
     pub hear_ms: u64,
-    /// End of speech until the voice answered at all ("Okay.").
+    /// End of speech until the voice answered at all ("On it.").
     pub first_sound_ms: u64,
     /// First text of the session's answer until its first sound.
     pub speak_ms: u64,
@@ -107,7 +107,12 @@ pub fn run(settings: &Settings, recordings: &[(String, Vec<f32>)], think: Durati
         let (Some(reply), Some((sent, _)), Some(text)) = (reply, prompts.last(), server.first_text().get(texts..).and_then(<[_]>::last).copied()) else {
             let spoken = said(begun, true).is_some();
             let events = events.lock().unwrap();
-            let captions: Vec<_> = events.iter().filter(|(at, event)| *at >= begun && matches!(event, Out::Caption { done: true, .. })).map(|(_, event)| event).collect();
+            let course: Vec<_> = events
+                .iter()
+                .filter(|(at, event)| *at >= begun && !matches!(event, Out::Level { .. }))
+                .map(|(at, event)| format!("{} ms {event:?}", at.saturating_duration_since(end).as_millis() as i64 - end.saturating_duration_since(*at).as_millis() as i64))
+                .collect();
+            let connections = server.requests().iter().filter(|request| request.ends_with("/api/event")).count();
             let what = if prompts.is_empty() {
                 "not passed on as a request"
             } else if spoken {
@@ -115,7 +120,7 @@ pub fn run(settings: &Settings, recordings: &[(String, Vec<f32>)], think: Durati
             } else {
                 "passed on, but the answer was not spoken"
             };
-            eprintln!("{name}: {what}: {captions:?}");
+            eprintln!("{name}: {what} ({connections} connections so far): {course:#?}");
             drop(events);
             quiet();
             continue;

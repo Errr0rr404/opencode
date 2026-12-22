@@ -16,6 +16,7 @@
 # Environment:
 #   OPENCODE_CLI_VERSION   the OpenCode server that goes in (npm version of @opencode/cli-*)
 #   CALL_DMG_CLEAN=1       delete each chip's build output once its app is made, for a small disk
+#   CALL_DMG_LABEL         what the file name says instead of the version, like dev-2026-12-22
 #   CARGO_BUILD_JOBS       fewer build jobs for a shared machine
 set -euo pipefail
 
@@ -33,7 +34,7 @@ cd "$ROOT"
 NAME="OpenCode Call"
 WORK=$OUT/work
 APP="$WORK/universal/$NAME.app"
-DMG="$OUT/OpenCode-Call-$VERSION-mac-universal.dmg"
+DMG="$OUT/OpenCode-Call-${CALL_DMG_LABEL:-$VERSION}-mac-universal.dmg"
 MACH=("Contents/MacOS/$NAME" Contents/MacOS/opencode-voice Contents/Resources/opencode-cli)
 
 # The version is stamped into two tracked files for the build only.

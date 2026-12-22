@@ -288,15 +288,21 @@ impl Call {
     fn prompt(&mut self, text: String) {
         let busy = self.tracker.working() || self.awaiting;
         let recent = self.prompted_at.is_some_and(|at| self.now.saturating_sub(at) < ACK_GAP);
-        self.prompted_at = Some(self.now);
-        self.awaiting = true;
         self.held.clear();
-        self.progress_at = self.now + PROGRESS_EVERY;
-        self.out.push(Effect::Prompt(text));
+        self.send(text);
         if !recent {
-            const ACKS: [&str; 4] = ["Okay.", "On it.", "Sure.", "Got it."];
+            const ACKS: [&str; 4] = ["Will do.", "On it.", "Sure.", "Got it."];
             self.say(if busy { "Okay, passing that on." } else { ACKS[self.next_id as usize % ACKS.len()] });
         }
+    }
+
+    fn send(&mut self, text: String) {
+        self.prompted_at = Some(self.now);
+        self.awaiting = true;
+        // Nothing was said about this request yet, whatever the last answer was.
+        self.spoke_in_run = false;
+        self.progress_at = self.now + PROGRESS_EVERY;
+        self.out.push(Effect::Prompt(text));
     }
 
     /// Stops the voice and keeps what it had left to say.
@@ -350,10 +356,7 @@ impl Call {
                 if text.trim().is_empty() {
                     return "Nothing was sent: the request was empty.".into();
                 }
-                self.prompted_at = Some(self.now);
-                self.awaiting = true;
-                self.progress_at = self.now + PROGRESS_EVERY;
-                self.out.push(Effect::Prompt(text.trim().into()));
+                self.send(text.trim().into());
                 "Sent. The session is working on it. You will be told what it answers; don't guess the result.".into()
             }
             "session_status" => self.tracker.answer(self.now),
@@ -397,11 +400,16 @@ impl Call {
         let known = matches!(&event, ServerEvent::DecisionAsked { id, .. } if self.tracker.asked(id));
         self.tracker.apply(&event, self.now);
         match event {
-            ServerEvent::Connected { .. } => {
-                if std::mem::take(&mut self.lost_said) {
+            ServerEvent::Connected { working } => {
+                let lost = self.lost_at.take().is_some();
+                let said = std::mem::take(&mut self.lost_said);
+                if lost && !working && (was_working || self.awaiting) {
+                    // Events are not replayed, so an answer given in the gap would never be heard.
+                    self.awaiting = false;
+                    self.say("I lost the connection for a moment and may have missed the answer. It's on your screen.");
+                } else if said {
                     self.say("I'm connected again.");
                 }
-                self.lost_at = None;
             }
             ServerEvent::Disconnected => {
                 self.lost_at.get_or_insert(self.now);
