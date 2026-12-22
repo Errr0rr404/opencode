@@ -2,11 +2,40 @@
 
 Call a coding session from the desktop app and talk it through while it works. The session keeps its own model, whichever provider that comes from, and does all the thinking and coding. The voice is a layer around it, and it can run fully on your computer.
 
-Voice calls are experimental and off by default.
+Voice calls are experimental. They are on in the **OpenCode Call** app below, and off by default in any other build.
+
+## Install the Mac app
+
+**OpenCode Call** is this branch as an app for macOS 13 or newer. It installs beside a normal OpenCode and keeps its own settings, sessions and server, so neither one touches the other. Nothing else has to be installed first.
+
+1. Download the `.dmg` file from the [releases of this fork](https://github.com/Errr0rr404/opencode/releases) and open it.
+2. Drag **OpenCode Call** onto **Applications**.
+3. Open it from Applications. The app is not signed by Apple, so macOS says that it could not verify it. Click **Done**, not "Move to Bin".
+4. Open **System Settings → Privacy & Security**, scroll down to the line about OpenCode Call, click **Open Anyway**, and confirm with your password. macOS asks this once for each version you download.
+5. Connect your model provider as in any OpenCode, open a session and press the call button.
+6. At the first call, press the download button for the voice models (about 870 MB, with a progress bar). Then macOS asks whether OpenCode Call may use the microphone: click **Allow**. If you said no, change it in **System Settings → Privacy & Security → Microphone**. After an update macOS asks again.
+
+To check the download, compare `shasum -a 256 <file>` with the `.sha256` file next to it.
+
+**Bring your provider settings along.** The app starts without them. If your normal OpenCode has its provider (for example Bedrock behind a gateway) in `~/.config/opencode`, open OpenCode Call once, quit it, and copy the file over:
+
+```sh
+cp ~/.config/opencode/opencode.json* ~/Library/Application\ Support/rune-opencode.voice/config/
+```
+
+A login made inside the normal app is not copied; log in again in OpenCode Call. AWS profiles in `~/.aws` work in both.
+
+Good to know:
+
+- It does not update itself. Install a newer DMG over it.
+- It has no "install the command line tool" step, so it cannot replace an `opencode` command you have.
+- Secrets that plugins save go into the macOS keychain under the same names as in the normal app.
+- Commands that a session runs see `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` pointing into the app's own folder.
+- To remove it, delete the app and the folder `~/Library/Application Support/rune-opencode.voice`, which holds the settings, the sessions and the voice models.
 
 ## Turn it on
 
-1. Open **Settings → Experimental** and switch on **Voice calls**. A call button appears beside the message box.
+1. In a build other than OpenCode Call, open **Settings → Experimental** and switch on **Voice calls**. A call button appears beside the message box.
 2. Open a session, or a new tab, and press the button. In a new tab this creates the session. If the new tab is set to make a worktree first, the button comes after your first message.
 3. The first call asks before it downloads the voice models (about 870 MB, once). After that a call starts by itself.
 4. Allow the microphone when your system asks.
@@ -131,9 +160,37 @@ cd packages/desktop
 OPENCODE_VOICE_BIN=../voice/target/release/opencode-voice cargo run -p opencode-desktop
 ```
 
+To make the DMG (needs Xcode's command line tools, Node, and both Rust targets, `rustup target add aarch64-apple-darwin x86_64-apple-darwin`):
+
+```sh
+cd packages/desktop
+OPENCODE_CLI_VERSION=0.0.0-dev-1582 apps/desktop/scripts/call-dmg.sh ~/call-dmg 2.6.6-call.1
+```
+
+`OPENCODE_CLI_VERSION` is the OpenCode server that goes into the app, a published version of `@opencode/cli-darwin-arm64`. Take one from about the same day as the upstream commit. The script builds the app for each chip and joins them; with `CALL_DMG_CLEAN=1` it needs about 3 GB of disk at a time.
+
 Useful commands: `opencode-voice try` (a short call without the app), `opencode-voice bench FILE...` (measures the delay with recorded speech), and `cargo test` in `packages/voice`.
 
 Another voice provider is one more implementation of the `Provider` trait in `packages/voice/src/provider.rs`. Why these ones were chosen is in [`packages/voice/OPTIONS.md`](../packages/voice/OPTIONS.md).
+
+## Follow the original project
+
+This branch, `feat/voice-call`, is based on [`7af9a984b9`](https://github.com/anomalyco/opencode/commit/7af9a984b9f813b5f8fd41073429cdc5cbb9b5f8) of `anomalyco/opencode`'s `dev` branch (22 December 2026). To bring it up to date:
+
+1. Fetch and merge. A shallow clone needs its history first (`git fetch --unshallow`).
+
+   ```sh
+   git remote add upstream https://github.com/anomalyco/opencode.git
+   git remote set-url --push upstream DISABLED
+   git fetch upstream dev
+   git switch feat/voice-call
+   git merge upstream/dev
+   ```
+
+2. Fix conflicts. Most of the feature is in folders of its own (`packages/voice`, `packages/desktop/features/voice-call`). Conflicts come where it is wired in: `features/settings/src/pages/mod.rs`, `apps/desktop/src/session/composer/`, `apps/desktop/src/exports.rs`, `apps/desktop/src/workspace/`, `crates/opencode-i18n/locales/rune/en.json`, `scripts/build-app.sh` and `Cargo.lock`. Keep both sides; for `Cargo.lock` take theirs and let Cargo add our lines.
+3. Build and test: `cargo test --lib` in `packages/voice`, then `cargo build -p opencode-desktop` and `scripts/guardrails.sh` in `packages/desktop`.
+4. Make a call with recorded speech against a real server: `opencode-voice try`, then one call in the app.
+5. Change the commit named above, push, and make a new DMG with a higher version.
 
 ## Models and licences
 

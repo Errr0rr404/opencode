@@ -105,11 +105,12 @@ pub fn run(settings: &Settings, recordings: &[(String, Vec<f32>)], think: Durati
         let reply = wait(LIMIT, || said(end, true));
         let prompts = server.prompts()[before..].to_vec();
         let (Some(reply), Some((sent, _)), Some(text)) = (reply, prompts.last(), server.first_text().get(texts..).and_then(<[_]>::last).copied()) else {
+            let spoken = said(begun, true).is_some();
             let events = events.lock().unwrap();
             let captions: Vec<_> = events.iter().filter(|(at, event)| *at >= begun && matches!(event, Out::Caption { done: true, .. })).map(|(_, event)| event).collect();
             let what = if prompts.is_empty() {
                 "not passed on as a request"
-            } else if said(begun, true).is_some() {
+            } else if spoken {
                 "answered before the recording ended, not measured"
             } else {
                 "passed on, but the answer was not spoken"
