@@ -12,3 +12,4 @@ pub mod rehearsal;
 pub mod server;
 pub mod speech;
 pub mod status;
+pub mod trial;

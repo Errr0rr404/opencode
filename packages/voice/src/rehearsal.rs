@@ -70,6 +70,8 @@ struct Shared {
     requests: Mutex<Vec<String>>,
     prompts: Mutex<Vec<(Instant, String)>>,
     pending: Mutex<Vec<Value>>,
+    /// A helper session that is waiting for a decision: its id and the request.
+    helper: Mutex<Option<(String, Value)>>,
     /// Bumped by every prompt and interrupt; a script stops when it is no longer the current one.
     run: AtomicU64,
     working: AtomicU64,
@@ -92,6 +94,7 @@ impl Rehearsal {
             requests: Mutex::default(),
             prompts: Mutex::default(),
             pending: Mutex::default(),
+            helper: Mutex::default(),
             run: AtomicU64::new(0),
             working: AtomicU64::new(0),
             first_text: Mutex::default(),
@@ -128,6 +131,12 @@ impl Rehearsal {
         let request = json!({ "id": id, "sessionID": SESSION, "action": action, "resources": [] });
         self.shared.pending.lock().unwrap().push(request.clone());
         self.shared.emit("permission.asked", &request);
+    }
+
+    /// A helper session that already waits for a decision when the call starts.
+    pub fn helper_waits(&self, session: &str, id: &str, action: &str) {
+        let request = json!({ "id": id, "sessionID": session, "action": action, "resources": [] });
+        *self.shared.helper.lock().unwrap() = Some((session.into(), request));
     }
 
     /// What the button on the screen does.
@@ -249,8 +258,21 @@ fn serve(shared: &Arc<Shared>, stream: TcpStream) -> std::io::Result<()> {
             }
             ("GET", "/form") => respond(&mut stream, 200, r#"{"data":[]}"#)?,
             _ if path == "/api/session/active" => {
-                let active = if shared.working.load(Ordering::SeqCst) == 1 { json!({ SESSION: { "type": "running" } }) } else { json!({}) };
+                let mut active = if shared.working.load(Ordering::SeqCst) == 1 { json!({ SESSION: { "type": "running" } }) } else { json!({}) };
+                if let Some((helper, _)) = &*shared.helper.lock().unwrap() {
+                    active[helper] = json!({ "type": "running" });
+                }
                 respond(&mut stream, 200, &json!({ "data": active }).to_string())?;
+            }
+            _ if path == "/api/session" => {
+                let helper = shared.helper.lock().unwrap().clone();
+                let children: Vec<Value> = helper.iter().filter(|_| target.contains(&format!("parentID={SESSION}&"))).map(|(id, _)| json!({ "id": id })).collect();
+                respond(&mut stream, 200, &json!({ "data": children }).to_string())?;
+            }
+            _ if method == "GET" && path.ends_with("/permission") => {
+                let helper = shared.helper.lock().unwrap().clone();
+                let waiting: Vec<Value> = helper.into_iter().filter(|(id, _)| path.contains(id.as_str())).map(|(_, request)| request).collect();
+                respond(&mut stream, 200, &json!({ "data": waiting }).to_string())?;
             }
             _ if path.contains("/instructions/entries/") => respond(&mut stream, 204, "")?,
             _ => respond(&mut stream, 404, "{}")?,

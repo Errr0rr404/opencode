@@ -43,6 +43,11 @@ What the user says was recognised from speech and can contain mistakes, so check
 /// The server sends a heartbeat every 15 seconds; a stream silent for longer is dead.
 const SILENT: Duration = Duration::from_secs(40);
 
+/// Trusts what the system trusts, so a company's own certificate authority works here too.
+pub(crate) fn system_trust() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build()
+}
+
 pub struct Client {
     agent: ureq::Agent,
     base: String,
@@ -59,7 +64,7 @@ impl Client {
         if session.is_empty() || !session.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
             return Err("not a session id".into());
         }
-        let mut config = ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(5))).timeout_per_read(Some(SILENT)).timeout_recv_response(Some(Duration::from_secs(15)));
+        let mut config = ureq::Agent::config_builder().tls_config(system_trust()).timeout_connect(Some(Duration::from_secs(5))).timeout_per_read(Some(SILENT)).timeout_recv_response(Some(Duration::from_secs(15)));
         if is_loopback(&base) {
             // A company proxy must not see, or break, calls to this machine.
             config = config.proxy(None);
@@ -68,7 +73,11 @@ impl Client {
     }
 
     fn url(&self, path: &str) -> String {
-        format!("{}/api/session/{}{path}", self.base, self.session)
+        self.url_of(&self.session, path)
+    }
+
+    fn url_of(&self, session: &str, path: &str) -> String {
+        format!("{}/api/session/{session}{path}", self.base)
     }
 
     fn get(&self, url: &str) -> Result<Value, String> {
@@ -155,32 +164,49 @@ impl Client {
             let Ok(event) = serde_json::from_str::<Value>(data.trim()) else { continue };
             if event["type"] == "server.connected" {
                 // Events are not replayed, so what happened before is read once, after subscribing.
-                let Ok(working) = self.working() else { return connected };
+                let Ok(active) = self.get(&format!("{}/api/session/active", self.base)) else { return connected };
                 connected = true;
-                send(ServerEvent::Connected { working });
-                self.open_decisions(&mut *send);
+                send(ServerEvent::Connected { working: active["data"].get(&self.session).is_some() });
+                let busy = self.helpers(&active["data"], &mut filter.helpers);
+                for session in std::iter::once(&self.session).chain(&busy) {
+                    self.open_decisions(session, &mut *send);
+                }
             } else if let Some(event) = filter.read(&event) {
                 send(event);
             }
         }
     }
 
-    fn working(&self) -> Result<bool, String> {
-        let active = self.get(&format!("{}/api/session/active", self.base))?;
-        Ok(active["data"].get(&self.session).is_some())
+    /// Finds the helper sessions that were there before the call. Returns the ones at work now:
+    /// only those can be waiting for a decision, or have helpers of their own that do.
+    fn helpers(&self, active: &Value, known: &mut HashSet<String>) -> Vec<String> {
+        let mut busy: Vec<String> = Vec::new();
+        let mut parent = self.session.clone();
+        let mut walked = 0;
+        loop {
+            for child in self.list(&format!("{}/api/session?parentID={parent}&order=desc&limit=200", self.base)) {
+                let Some(id) = child["id"].as_str() else { continue };
+                if known.insert(id.into()) && active.get(id).is_some() {
+                    busy.push(id.into());
+                }
+            }
+            let Some(next) = busy.get(walked) else { return busy };
+            parent = next.clone();
+            walked += 1;
+        }
     }
 
-    fn open_decisions(&self, mut send: impl FnMut(ServerEvent)) {
-        for request in self.list("/permission") {
+    fn open_decisions(&self, session: &str, mut send: impl FnMut(ServerEvent)) {
+        for request in self.list(&self.url_of(session, "/permission")) {
             send(asked(&request));
         }
-        for form in self.list("/form") {
+        for form in self.list(&self.url_of(session, "/form")) {
             send(ServerEvent::DecisionAsked { id: text(&form["id"]), decision: Decision::Question });
         }
     }
 
-    fn list(&self, path: &str) -> Vec<Value> {
-        self.get(&self.url(path)).ok().and_then(|value| value["data"].as_array().cloned()).unwrap_or_default()
+    fn list(&self, url: &str) -> Vec<Value> {
+        self.get(url).ok().and_then(|value| value["data"].as_array().cloned()).unwrap_or_default()
     }
 }
 
@@ -326,6 +352,16 @@ mod tests {
         assert_eq!(next(&rx), ServerEvent::Disconnected);
         assert_eq!(next(&rx), ServerEvent::Connected { working: false });
         assert_eq!(next(&rx), ServerEvent::DecisionAsked { id: "per_1".into(), decision: Decision::Command });
+        stop.store(true, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_helper_from_before_the_call_may_be_waiting() {
+        let server = Rehearsal::start(|_| Vec::new());
+        server.helper_waits("ses_old", "per_7", "shell");
+        let (_client, rx, stop) = follow(&server);
+        assert_eq!(next(&rx), ServerEvent::Connected { working: false });
+        assert_eq!(next(&rx), ServerEvent::DecisionAsked { id: "per_7".into(), decision: Decision::Command });
         stop.store(true, Ordering::Relaxed);
     }
 

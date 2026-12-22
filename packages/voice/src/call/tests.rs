@@ -277,17 +277,22 @@ fn a_dropped_connection_is_announced() {
 #[test]
 fn a_conversing_provider_gets_news_in_batches_and_cannot_approve() {
     let mut rig = Rig::new(Voice::Converses);
+    rig.send(Input::PlayStarted(9));
+    rig.send(Input::PlayDone(9));
     rig.send(Input::ToolCall { id: "c1".into(), name: "send_to_session".into(), text: "Fix the login test".into() });
     assert_eq!(rig.prompts(), ["Fix the login test"]);
     rig.server(ServerEvent::Started);
     rig.server(ServerEvent::TextStarted);
     rig.server(ServerEvent::TextDelta("I found it. ".into()));
     assert!(rig.has(&Effect::Notify("[session] I found it.".into())));
+    rig.log.clear();
+    rig.server(ServerEvent::TextDelta("Look at this. ".into()));
+    assert!(!rig.log.iter().any(|effect| matches!(effect, Effect::Notify(_))), "it has not begun to answer yet");
     rig.send(Input::PlayStarted(1));
     rig.server(ServerEvent::TextDelta("It was the token. It is fixed. ".into()));
     rig.log.clear();
     rig.send(Input::PlayDone(1));
-    assert!(rig.has(&Effect::Notify("[session] It was the token.\n[session] It is fixed.".into())));
+    assert!(rig.has(&Effect::Notify("[session] Look at this.\n[session] It was the token.\n[session] It is fixed.".into())));
     rig.server(asked("shell"));
     rig.log.clear();
     rig.send(Input::ToolCall { id: "c2".into(), name: "send_to_session".into(), text: "The user approves the command".into() });

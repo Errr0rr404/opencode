@@ -1050,6 +1050,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
 dependencies = [
  "futures-core",
+ "futures-sink",
  "futures-task",
  "pin-project-lite",
  "slab",
@@ -1733,15 +1734,18 @@ version = "0.1.0"
 dependencies = [
  "aws-config",
  "aws-sdk-bedrockruntime",
+ "aws-smithy-eventstream",
+ "aws-smithy-types",
  "base64 0.22.1",
  "cpal",
+ "futures-util",
  "serde",
  "serde_json",
  "sha2",
  "sherpa-onnx",
  "sonora",
  "tokio",
- "tungstenite",
+ "tokio-tungstenite",
  "ureq 3.6.0",
 ]
 
@@ -2436,6 +2440,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tokio-tungstenite"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d25a406cddcc431a75d3d9afc6a7c0f7428d4891dd973e4d54c56b46127bf857"
+dependencies = [
+ "futures-util",
+ "log",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "tokio",
+ "tokio-rustls",
+ "tungstenite",
+]
+
+[[package]]
 name = "tokio-util"
 version = "0.7.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2548,7 +2568,6 @@ dependencies = [
  "log",
  "rand",
  "rustls",
- "rustls-native-certs",
  "rustls-pki-types",
  "sha1 0.10.7",
  "thiserror 2.0.21",

@@ -22,6 +22,8 @@ const LOST_AFTER: u64 = 6_000;
 /// Two halves of one sentence, split by a pause, need only one "okay".
 const ACK_GAP: u64 = 4_000;
 const GOODBYE_LIMIT: u64 = 2_500;
+/// How long a provider that speaks for itself may take to start on the news it was given.
+const ANSWER_LIMIT: u64 = 4_000;
 /// What the voice said this recently can come back through the microphone.
 const ECHO_LINES: usize = 4;
 
@@ -106,6 +108,8 @@ pub struct Call {
     spoke_in_run: bool,
     prompted_at: Option<u64>,
     awaiting: bool,
+    /// When a provider that speaks for itself last got news, until it says something.
+    told_at: Option<u64>,
     quiet_since: u64,
     progress_at: u64,
     remind_at: Option<u64>,
@@ -141,6 +145,7 @@ impl Call {
             spoke_in_run: false,
             prompted_at: None,
             awaiting: false,
+            told_at: None,
             quiet_since: 0,
             progress_at: 0,
             remind_at: None,
@@ -372,14 +377,10 @@ impl Call {
                 id
             }
         };
-        if !text.is_empty() {
-            if !self.agent_text.is_empty() {
-                self.agent_text.push(' ');
-            }
-            self.agent_text.push_str(text.trim());
-        }
-        if !self.agent_text.is_empty() {
-            self.out.push(Effect::Emit(Out::Caption { id, who: Who::Agent, text: self.agent_text.clone(), done }));
+        self.agent_text.push_str(text);
+        let caption = self.agent_text.trim();
+        if !caption.is_empty() {
+            self.out.push(Effect::Emit(Out::Caption { id, who: Who::Agent, text: caption.into(), done }));
         }
         if done {
             self.agent_caption = None;
@@ -525,9 +526,12 @@ impl Call {
                 }
             }
             Voice::Converses => {
-                if self.playing || self.queue.is_empty() {
+                // It is about to answer the last news; more now would only make it say everything twice.
+                let answering = self.told_at.is_some_and(|at| self.now.saturating_sub(at) < ANSWER_LIMIT);
+                if self.playing || answering || self.queue.is_empty() {
                     return;
                 }
+                self.told_at = Some(self.now);
                 let news = self.queue.drain(..).map(|line| if line.reply { format!("[session] {}", line.text) } else { format!("[call] {}", line.text) }).collect::<Vec<_>>().join("\n");
                 self.out.push(Effect::Notify(news));
                 self.quiet_since = self.now;
@@ -537,6 +541,7 @@ impl Call {
 
     fn play_started(&mut self, id: u64) {
         self.playing = true;
+        self.told_at = None;
         let Some(line) = self.ahead.iter().find(|line| line.id == id) else { return };
         let text = line.text.clone();
         self.recent.push_back(text.clone());

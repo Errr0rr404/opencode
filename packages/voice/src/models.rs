@@ -93,7 +93,7 @@ impl Models {
         let total = self.missing_bytes();
         let mut done = 0;
         // The proxy settings of the environment apply: a company network may allow nothing else.
-        let agent = ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(20))).timeout_per_read(Some(Duration::from_secs(60))).build().new_agent();
+        let agent = ureq::Agent::config_builder().tls_config(crate::server::system_trust()).timeout_connect(Some(Duration::from_secs(20))).timeout_per_read(Some(Duration::from_secs(60))).build().new_agent();
         for file in FILES.iter().filter(|file| !self.has(file)) {
             let url = match settings.models_url.trim_end_matches('/') {
                 "" => file.url.to_string(),

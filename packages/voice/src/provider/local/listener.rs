@@ -39,7 +39,12 @@ impl Reader {
         let (jobs, jobs_rx) = mpsc::channel::<(u64, Vec<f32>)>();
         let (done_tx, done) = mpsc::channel();
         std::thread::spawn(move || {
-            for (id, samples) in jobs_rx {
+            while let Ok(mut job) = jobs_rx.recv() {
+                // Only the latest reading is still wanted; older ones would hold it up.
+                while let Ok(newer) = jobs_rx.try_recv() {
+                    job = newer;
+                }
+                let (id, samples) = job;
                 let start = Instant::now();
                 let text = read(&recognizer, &samples);
                 let took = start.elapsed().as_millis() as usize * HEAR_RATE as usize / 1000;
@@ -84,11 +89,35 @@ struct Turn {
 
 impl Turn {
     fn joined(&self, more: &str) -> String {
-        match (self.text.is_empty(), more.is_empty()) {
-            (true, _) => more.into(),
-            (_, true) => self.text.clone(),
-            _ => format!("{} {more}", self.text),
-        }
+        joined(&self.text, more)
+    }
+}
+
+/// Puts two stretches together. They overlap by a moment of sound, so the last word of the first
+/// can come back as the first word of the second: it is kept once.
+fn joined(text: &str, more: &str) -> String {
+    let plain = |word: &str| word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let last = text.split_whitespace().last().map(plain).unwrap_or_default();
+    let (first, rest) = more.split_once(char::is_whitespace).unwrap_or((more, ""));
+    let more = if !last.is_empty() && plain(first) == last { rest.trim_start() } else { more };
+    match (text.is_empty(), more.is_empty()) {
+        (true, _) => more.into(),
+        (_, true) => text.into(),
+        _ => format!("{text} {more}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::joined;
+
+    #[test]
+    fn stretches_are_joined_without_doubling_a_word() {
+        assert_eq!(joined("Please run the tests, and", "And tell me what fails."), "Please run the tests, and tell me what fails.");
+        assert_eq!(joined("Look at the parser.", "It fails."), "Look at the parser. It fails.");
+        assert_eq!(joined("", "Hello there."), "Hello there.");
+        assert_eq!(joined("Stop.", "stop"), "Stop.");
+        assert_eq!(joined("Go on", ""), "Go on");
     }
 }
 

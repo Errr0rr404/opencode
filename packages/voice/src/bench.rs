@@ -23,6 +23,9 @@ pub struct Turn {
     pub heard: String,
     /// How many requests the recording became. More than one means a pause was taken for the end.
     pub prompts: usize,
+    /// The request went out while the recording still ran: there was noise after the last word, so
+    /// the real end of speech is not known and the times below say nothing.
+    pub early: bool,
     /// End of speech until the request reached the session.
     pub hear_ms: u64,
     /// End of speech until the voice answered at all ("Okay.").
@@ -41,11 +44,16 @@ impl Turn {
 /// Reads a wav file as mono sound at `HEAR_RATE`.
 pub fn read_wav(path: &Path) -> Result<Vec<f32>, String> {
     let wave = Wave::read(&path.to_string_lossy()).ok_or_else(|| format!("could not read {}", path.display()))?;
-    if wave.sample_rate() == HEAR_RATE as i32 {
-        return Ok(wave.samples().to_vec());
+    resample(wave.samples(), wave.sample_rate() as u32)
+}
+
+/// Converts mono sound to `HEAR_RATE`.
+pub fn resample(samples: &[f32], rate: u32) -> Result<Vec<f32>, String> {
+    if rate == HEAR_RATE {
+        return Ok(samples.to_vec());
     }
-    let resampler = LinearResampler::create(wave.sample_rate(), HEAR_RATE as i32).ok_or("could not convert the sample rate")?;
-    Ok(resampler.resample(wave.samples(), true))
+    let resampler = LinearResampler::create(rate as i32, HEAR_RATE as i32).ok_or("could not convert the sample rate")?;
+    Ok(resampler.resample(samples, true))
 }
 
 /// Cuts a recording at its last word, so that the moment it ends is the moment the speaker stopped.
@@ -99,7 +107,14 @@ pub fn run(settings: &Settings, recordings: &[(String, Vec<f32>)], think: Durati
         let (Some(reply), Some((sent, _)), Some(text)) = (reply, prompts.last(), server.first_text().get(texts..).and_then(<[_]>::last).copied()) else {
             let events = events.lock().unwrap();
             let captions: Vec<_> = events.iter().filter(|(at, event)| *at >= begun && matches!(event, Out::Caption { done: true, .. })).map(|(_, event)| event).collect();
-            eprintln!("{name}: not passed on as a request: {captions:?}, {prompts:?}");
+            let what = if prompts.is_empty() {
+                "not passed on as a request"
+            } else if said(begun, true).is_some() {
+                "answered before the recording ended, not measured"
+            } else {
+                "passed on, but the answer was not spoken"
+            };
+            eprintln!("{name}: {what}: {captions:?}");
             drop(events);
             quiet();
             continue;
@@ -111,6 +126,7 @@ pub fn run(settings: &Settings, recordings: &[(String, Vec<f32>)], think: Durati
             name: name.clone(),
             heard: prompts.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>().join(" | "),
             prompts: prompts.len(),
+            early: *sent < end,
             hear_ms: ms(end, *sent),
             first_sound_ms: ms(end, ack),
             speak_ms: ms(text, sound),
@@ -132,7 +148,7 @@ pub fn median(mut values: Vec<u64>) -> u64 {
     values.get(values.len() / 2).copied().unwrap_or(0)
 }
 
-fn wait<T>(limit: Duration, mut ready: impl FnMut() -> Option<T>) -> Option<T> {
+pub(crate) fn wait<T>(limit: Duration, mut ready: impl FnMut() -> Option<T>) -> Option<T> {
     let start = Instant::now();
     loop {
         if let Some(value) = ready() {
