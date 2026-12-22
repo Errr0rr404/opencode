@@ -61,7 +61,7 @@ pub struct Settings {
 pub struct Local {
     /// Where the models are kept; empty means the user's data folder.
     pub models_dir: String,
-    /// A mirror of the model files, for networks that cannot reach the public one.
+    /// Where a copy of the model folder is served, for networks that cannot reach the public source.
     pub models_url: String,
 }
 

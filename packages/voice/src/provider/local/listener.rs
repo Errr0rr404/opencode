@@ -1,0 +1,235 @@
+//! Cuts the microphone sound into turns and turns them into text.
+//!
+//! The recogniser reads whole stretches of speech, so the stretch is read again and again while the
+//! user talks (for the captions) and once more as soon as they pause. That last reading runs during
+//! the pause itself, so it usually costs no extra time.
+
+use std::sync::{Arc, mpsc};
+use std::time::Instant;
+
+use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, SileroVadModelConfig, VadModelConfig, VoiceActivityDetector};
+
+use super::endpoint::patience_ms;
+use crate::audio::HEAR_RATE;
+use crate::provider::{Event, Report};
+
+const WINDOW: usize = 512;
+/// The detector needs a moment to notice speech; the first sound of a word is in what came before.
+const BEFORE: usize = HEAR_RATE as usize * 3 / 10;
+/// The detector reports silence this long after it began.
+const NOTICE_SECONDS: f32 = 0.1;
+const NOTICE: usize = HEAR_RATE as usize / 10;
+/// A pause this long inside a turn closes a stretch, so that long turns stay quick to read.
+const STRETCH_PAUSE: usize = HEAR_RATE as usize * 3 / 10;
+const CAPTION_EVERY: usize = HEAR_RATE as usize * 4 / 10;
+/// Reading a longer stretch in one go would take too much memory and time.
+const STRETCH_LIMIT: usize = HEAR_RATE as usize * 30;
+
+fn ms(samples: usize) -> u64 {
+    samples as u64 * 1000 / u64::from(HEAR_RATE)
+}
+
+struct Reader {
+    jobs: mpsc::Sender<(u64, Vec<f32>)>,
+    done: mpsc::Receiver<(u64, String, usize)>,
+}
+
+impl Reader {
+    fn start(recognizer: Arc<OfflineRecognizer>) -> Self {
+        let (jobs, jobs_rx) = mpsc::channel::<(u64, Vec<f32>)>();
+        let (done_tx, done) = mpsc::channel();
+        std::thread::spawn(move || {
+            for (id, samples) in jobs_rx {
+                let start = Instant::now();
+                let text = read(&recognizer, &samples);
+                let took = start.elapsed().as_millis() as usize * HEAR_RATE as usize / 1000;
+                if done_tx.send((id, text, took)).is_err() {
+                    return;
+                }
+            }
+        });
+        Self { jobs, done }
+    }
+}
+
+fn read(recognizer: &OfflineRecognizer, samples: &[f32]) -> String {
+    let stream = recognizer.create_stream();
+    stream.accept_waveform(HEAR_RATE as i32, samples);
+    recognizer.decode(&stream);
+    stream.get_result().map(|result| result.text.trim().to_string()).unwrap_or_default()
+}
+
+pub struct Listener {
+    vad: VoiceActivityDetector,
+    captions: Reader,
+    finals: Reader,
+    report: Report,
+}
+
+/// One turn of the user, from the first sound to the pause that ends it.
+#[derive(Default)]
+struct Turn {
+    /// Text of the stretches already closed.
+    text: String,
+    stretch: Vec<f32>,
+    /// Samples since the last speech; zero while talking.
+    silence: usize,
+    /// The reading of the current stretch that was asked for, and its text once it is there.
+    reading: Option<u64>,
+    read: Option<String>,
+    since_caption: usize,
+    caption: Option<u64>,
+    caption_every: usize,
+}
+
+impl Turn {
+    fn joined(&self, more: &str) -> String {
+        match (self.text.is_empty(), more.is_empty()) {
+            (true, _) => more.into(),
+            (_, true) => self.text.clone(),
+            _ => format!("{} {more}", self.text),
+        }
+    }
+}
+
+impl Listener {
+    pub fn load(vad: &str, dir: &str, threads: i32, report: Report) -> Result<Self, String> {
+        let path = |name: &str| Some(format!("{dir}/{name}"));
+        let mut config = OfflineRecognizerConfig::default();
+        config.model_config.transducer.encoder = path("encoder.int8.onnx");
+        config.model_config.transducer.decoder = path("decoder.int8.onnx");
+        config.model_config.transducer.joiner = path("joiner.int8.onnx");
+        config.model_config.model_type = Some("nemo_transducer".into());
+        config.model_config.tokens = path("tokens.txt");
+        config.model_config.num_threads = threads;
+        let recognizer = Arc::new(OfflineRecognizer::create(&config).ok_or("The speech recogniser could not be loaded.")?);
+        read(&recognizer, &vec![0.0; HEAR_RATE as usize]);
+        let config = VadModelConfig {
+            silero_vad: SileroVadModelConfig {
+                model: Some(vad.into()),
+                threshold: 0.5,
+                min_silence_duration: NOTICE_SECONDS,
+                min_speech_duration: 0.1,
+                window_size: WINDOW as i32,
+                max_speech_duration: 1_000.0,
+            },
+            sample_rate: HEAR_RATE as i32,
+            num_threads: 1,
+            ..Default::default()
+        };
+        let vad = VoiceActivityDetector::create(&config, 60.0).ok_or("The voice detector could not be loaded.")?;
+        Ok(Self { vad, captions: Reader::start(recognizer.clone()), finals: Reader::start(recognizer), report })
+    }
+
+    pub fn run(self, frames: &mpsc::Receiver<Vec<f32>>) {
+        let mut waiting: Vec<f32> = Vec::new();
+        let mut before: Vec<f32> = Vec::new();
+        let mut turn: Option<Turn> = None;
+        let mut next = 0u64;
+        for frame in frames {
+            waiting.extend(frame);
+            while waiting.len() >= WINDOW {
+                let window: Vec<f32> = waiting.drain(..WINDOW).collect();
+                self.vad.accept_waveform(&window);
+                while !self.vad.is_empty() {
+                    self.vad.pop();
+                }
+                let talking = self.vad.detected();
+                let Some(current) = &mut turn else {
+                    before.extend(&window);
+                    let extra = before.len().saturating_sub(BEFORE + WINDOW);
+                    before.drain(..extra);
+                    if talking {
+                        (self.report)(Event::SpeechStarted);
+                        turn = Some(Turn { stretch: std::mem::take(&mut before), caption_every: CAPTION_EVERY, ..Default::default() });
+                    }
+                    continue;
+                };
+                if self.advance(current, &window, talking, &mut next) {
+                    turn = None;
+                }
+            }
+        }
+    }
+
+    /// Takes in one window. True when the turn is over.
+    fn advance(&self, turn: &mut Turn, window: &[f32], talking: bool, next: &mut u64) -> bool {
+        if talking {
+            if turn.silence > 0 {
+                // They went on. A long enough pause closes the stretch before it.
+                if turn.silence >= STRETCH_PAUSE
+                    && let Some(text) = turn.read.take()
+                {
+                    turn.text = turn.joined(&text);
+                    let keep = turn.stretch.len().min(BEFORE);
+                    turn.stretch.drain(..turn.stretch.len() - keep);
+                }
+                turn.silence = 0;
+                turn.reading = None;
+                turn.read = None;
+            }
+            turn.stretch.extend(window);
+            self.caption(turn, window.len(), next);
+            if turn.stretch.len() > STRETCH_LIMIT {
+                let text = self.read_now(std::mem::take(&mut turn.stretch), next);
+                turn.text = turn.joined(&text);
+            }
+            return false;
+        }
+        turn.stretch.extend(window);
+        turn.silence = if turn.silence == 0 { NOTICE } else { turn.silence + window.len() };
+        if turn.reading.is_none() {
+            *next += 1;
+            turn.reading = Some(*next);
+            let _ = self.finals.jobs.send((*next, turn.stretch.clone()));
+        }
+        while let Ok((id, text, _)) = self.finals.done.try_recv() {
+            if turn.reading == Some(id) {
+                (self.report)(Event::Partial(turn.joined(&text)));
+                turn.read = Some(text);
+            }
+        }
+        let Some(text) = &turn.read else { return false };
+        let text = turn.joined(text);
+        if text.is_empty() {
+            (self.report)(Event::NoSpeech);
+            return true;
+        }
+        if ms(turn.silence) < patience_ms(&text) {
+            return false;
+        }
+        (self.report)(Event::Final(text));
+        true
+    }
+
+    fn caption(&self, turn: &mut Turn, added: usize, next: &mut u64) {
+        while let Ok((id, text, took)) = self.captions.done.try_recv() {
+            if turn.caption == Some(id) {
+                turn.caption = None;
+                // On a slow machine captions come less often instead of falling behind.
+                turn.caption_every = CAPTION_EVERY.max(took * 2);
+                if !text.is_empty() {
+                    (self.report)(Event::Partial(turn.joined(&text)));
+                }
+            }
+        }
+        turn.since_caption += added;
+        if turn.caption.is_none() && turn.since_caption >= turn.caption_every {
+            turn.since_caption = 0;
+            *next += 1;
+            turn.caption = Some(*next);
+            let _ = self.captions.jobs.send((*next, turn.stretch.clone()));
+        }
+    }
+
+    fn read_now(&self, samples: Vec<f32>, next: &mut u64) -> String {
+        *next += 1;
+        let _ = self.finals.jobs.send((*next, samples));
+        while let Ok((id, text, _)) = self.finals.done.recv() {
+            if id == *next {
+                return text;
+            }
+        }
+        String::new()
+    }
+}

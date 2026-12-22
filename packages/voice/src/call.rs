@@ -207,6 +207,10 @@ impl Call {
         std::mem::take(&mut self.out)
     }
 
+    pub fn voice(&self) -> Voice {
+        self.voice
+    }
+
     pub fn muted(&self) -> bool {
         self.muted
     }
@@ -389,6 +393,7 @@ impl Call {
         let worked = self.tracker.worked_ms(self.now);
         let was_working = self.tracker.working();
         let was_waiting = self.tracker.waiting();
+        let known = matches!(&event, ServerEvent::DecisionAsked { id, .. } if self.tracker.asked(id));
         self.tracker.apply(&event, self.now);
         match event {
             ServerEvent::Connected { .. } => {
@@ -443,6 +448,8 @@ impl Call {
                     self.say("Stopped.");
                 }
             }
+            // Asked while the open ones were being listed.
+            ServerEvent::DecisionAsked { .. } if known => {}
             ServerEvent::DecisionAsked { decision, .. } => {
                 self.remind_at = Some(self.now + REMIND_AFTER);
                 // It blocks the work, so it goes before any narration still waiting.

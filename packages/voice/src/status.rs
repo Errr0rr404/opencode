@@ -72,6 +72,10 @@ impl Tracker {
         !self.pending.is_empty()
     }
 
+    pub fn asked(&self, id: &str) -> bool {
+        self.pending.iter().any(|(pending, _)| pending == id)
+    }
+
     pub fn pending(&self) -> Option<&Decision> {
         self.pending.first().map(|(_, decision)| decision)
     }
