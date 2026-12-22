@@ -28,6 +28,8 @@ shift 2
 
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 VOICE=$ROOT/../voice
+# rust-toolchain.toml is found from the current folder.
+cd "$ROOT"
 NAME="OpenCode Call"
 WORK=$OUT/work
 APP="$WORK/universal/$NAME.app"
