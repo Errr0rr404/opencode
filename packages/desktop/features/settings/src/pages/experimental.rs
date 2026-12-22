@@ -121,6 +121,9 @@ pub const PREFERENCES: &[PreferenceRow] = &[
     exp_switch(SEC_NAV, "settings-styled-menus", "styled-menus-switch", key!("rune.settings.experimental.row.styledMenus.title"), key!("rune.settings.experimental.row.styledMenus.description"), Settings::styled_menus, |x, on| x.styled_menus = Some(on), "styled menus drawn popover native nsmenu context menu"),
     // Models and tools
     exp_switch(SEC_TOOLS, "settings-model-roles", "model-roles-switch", key!("settings.experimental.row.modelRoles.title"), key!("settings.experimental.row.modelRoles.description"), Settings::model_roles, |x, on| x.model_roles = Some(on), "roles subagents general explore title model overrides"),
+    #[cfg(not(target_arch = "wasm32"))]
+    exp_switch(SEC_TOOLS, "settings-voice-calls", "voice-calls-switch", key!("rune.settings.experimental.row.voiceCall.title"), key!("rune.settings.experimental.row.voiceCall.description"), Settings::voice_calls, |x, on| x.voice_calls = Some(on), "voice call phone speak talk microphone speech")
+        .visible(|_, s| s.voice_calls_available()),
 ];
 
 fn rows_for<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal, sec: opencode_i18n::Key) -> Vec<(&'static str, El)> {
@@ -150,6 +153,11 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
             control,
         );
         tools.push(("settings-mcp-apps", row));
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if s.settings().voice_calls() && s.voice_calls_available() {
+        let delete = super::ghost_button::<H>(p, "voice-models-delete", t!("rune.settings.voiceModels.delete"), None, false, true, |host, tx| host.remove_voice_models(tx));
+        rows.push(("settings-voice-models", crate::setting(p, "settings-voice-models", t!("rune.settings.voiceModels.title"), t!("rune.settings.voiceModels.description"), delete)));
     }
     let developer = s.developer_section(p).map(|section| super::revealable(s, p, "record-glitches", 0.0, section));
     let body = col()
