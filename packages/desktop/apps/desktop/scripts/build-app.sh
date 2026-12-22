@@ -29,7 +29,9 @@
 #   OPENCODE_RUNE_KEEP_SYMBOLS   (1 ships the exe with its symbol names and writes no dSYM)
 #   OPENCODE_RUNE_BUNDLE_CLI     (0 skips bundling Contents/Resources/opencode-cli + opencode-cli.version from npm;
 #                                 default 1, matching official Desktop)
-#   OPENCODE_RUNE_LAYERS         (1 ships part of the app's code as a library in Contents/Frameworks beside a
+#   OPENCODE_RUNE_VOICE          (1 builds packages/voice and ships it as Contents/MacOS/opencode-voice, which
+#                                 voice calls need; 0 until the release's signing step signs it)
+#   OPENCODE_RUNE_LAYERS        (1 ships part of the app's code as a library in Contents/Frameworks beside a
 #                                 smaller exe (apps/desktop/layers/layers.txt), so the first launch of a new
 #                                 build waits for the largest file and not for all the code; so does a pull
 #                                 request from a branch with "code-layers" in its name. 0 until the release's
@@ -678,6 +680,14 @@ if [ "$LEGACY_MACOS_TRAMPOLINE" = 1 ] && [ "$EXE_NAME" != opencode-desktop ]; th
     }
   fi
   codesign --force --sign - "$legacy_exe"
+fi
+if [ "${OPENCODE_RUNE_VOICE:-0}" = "1" ]; then
+  # A workspace of its own with its own toolchain file, so cargo runs there.
+  (cd "$ROOT/../voice" && RUSTC_WRAPPER="" cargo build --release --locked --target "$target_triple")
+  voice_exe="$APP/Contents/MacOS/opencode-voice"
+  cp "$ROOT/../voice/target/$target_triple/release/opencode-voice" "$voice_exe"
+  strip "$voice_exe" 2>&1 | grep -v 'will invalidate the code signature' >&2 || true
+  codesign --force --sign - "$voice_exe"
 fi
 cp "$ICON_PATH" "$APP/Contents/Resources/icon.icns"
 # The stable app's Liquid Glass icon (macOS 26): Icon Composer's icon.icon compiled to Assets.car, which

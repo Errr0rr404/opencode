@@ -14,6 +14,7 @@ members = [
     "features/connect",
     "features/diag",
     "features/dictation",
+    "features/voice-call",
     "features/egg",
     "features/export-logs",
     "features/files",

@@ -465,6 +465,11 @@ mod imp {
             st.mobile_titlebar.name().into(),
         );
         s.insert("snoozeTabs".into(), st.snooze_tabs().into());
+        // Never the addresses, folders or profile names.
+        s.insert(
+            "voiceCall".into(),
+            json!({ "enabled": st.voice_call.enabled, "source": st.voice_call.source.name() }),
+        );
         s.insert(
             "newNavigation".into(),
             json!({

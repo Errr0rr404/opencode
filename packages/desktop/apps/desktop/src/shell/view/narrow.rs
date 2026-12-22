@@ -28,7 +28,7 @@ pub(crate) struct Toolbar {
     pub agent: Agent,
     /// The model's name shows whole; otherwise it fades at its edge from `MODEL_FLOOR` down.
     pub model_whole: bool,
-    /// The dictation mic shows (⇧⌘M still dictates).
+    /// The dictation mic and the call button show (⇧⌘M still dictates).
     pub mic: bool,
 }
 

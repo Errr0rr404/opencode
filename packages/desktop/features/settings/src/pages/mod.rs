@@ -25,6 +25,8 @@ pub mod sidebar_nav;
 pub mod theme_picker;
 
 pub mod timeline;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod voice_call;
 pub mod worktrees;
 
 use opencode_i18n::t;
@@ -88,6 +90,9 @@ pub struct State {
     pub project: project::State,
     /// Explicit save state machine for the server-backed Settings › Experimental › MCP Apps toggle.
     pub mcp_apps: experimental::McpAppsState,
+    /// Experimental's voice call fields, as typed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub voice_call: voice_call::Fields,
 }
 
 impl State {
@@ -112,6 +117,8 @@ impl State {
         self.project.startup.focused = false;
         self.project.rename.focused = false;
         self.secrets.blur();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.voice_call.blur();
     }
 }
 
@@ -181,6 +188,11 @@ pub fn show_page(host: &mut dyn SettingsHost, page: Page) {
         }
         #[cfg(target_arch = "wasm32")]
         Page::About => about::request_brush_on_open(host.waker()),
+        #[cfg(not(target_arch = "wasm32"))]
+        Page::Experimental => {
+            let fields = voice_call::Fields::from(&host.settings().voice_call);
+            host.settings_pages_mut().voice_call = fields;
+        }
         Page::Servers => servers::load(host),
         Page::Worktrees => {
             host.settings_pages_mut().worktrees.filter = worktrees::Filter::All;

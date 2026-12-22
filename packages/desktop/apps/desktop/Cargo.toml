@@ -130,6 +130,7 @@ getrandom = "0.4"
 hex-client = { path = "../../crates/hex-client" }
 jpeg-encoder = { version = "0.6", default-features = false, features = ["std"] }
 opencode-feature-dictation = { path = "../../features/dictation" }
+opencode-feature-voice-call = { path = "../../features/voice-call" }
 opencode-feature-egg = { path = "../../features/egg" }
 opencode-feature-export-logs = { path = "../../features/export-logs" }
 opencode-feature-open-in = { path = "../../features/open-in" }

@@ -13,6 +13,7 @@
 pub mod host;
 mod mode_card;
 pub mod new_navigation;
+pub mod voice_call;
 pub mod row_layout;
 pub mod jobs;
 pub mod pages;
@@ -182,6 +183,8 @@ pub struct Settings {
     pub file_links: FileLinks,
     /// Experimental › New navigation (`settings.v3` -> `navigation`, `opencode#67793`).
     pub new_navigation: new_navigation::NavigationSettings,
+    /// Voice calls with a session, and where their voice comes from.
+    pub voice_call: voice_call::VoiceCallSettings,
 }
 
 impl Default for Settings {
@@ -249,6 +252,7 @@ impl Default for Settings {
             scroll_to_bottom_on_submit: true,
             file_links: FileLinks::default(),
             new_navigation: new_navigation::NavigationSettings::default(),
+            voice_call: voice_call::VoiceCallSettings::default(),
         }
     }
 }
@@ -320,6 +324,7 @@ impl Settings {
         m.insert("scrollToBottomOnSubmit".into(), json!(self.scroll_to_bottom_on_submit));
         m.insert("fileLinks".into(), json!(self.file_links.name()));
         m.insert("newNavigation".into(), self.new_navigation.to_json());
+        m.insert("voiceCall".into(), self.voice_call.to_json());
         Value::Object(m)
     }
 
@@ -409,6 +414,7 @@ impl Settings {
             scroll_to_bottom_on_submit: v["scrollToBottomOnSubmit"].as_bool().unwrap_or(d.scroll_to_bottom_on_submit),
             file_links: FileLinks::parse(v["fileLinks"].as_str()),
             new_navigation: new_navigation::NavigationSettings::from_json(&v["newNavigation"]),
+            voice_call: voice_call::VoiceCallSettings::from_json(&v["voiceCall"]),
         }
     }
 

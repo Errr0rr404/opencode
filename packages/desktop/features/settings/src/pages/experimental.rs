@@ -1,4 +1,4 @@
-//! Settings › Experimental (`settings/experimental/experimental.tsx`): Rune's own Readability, Styled menus (macOS) and Snooze tabs; then the host's Developer section (Rewind).
+//! Settings › Experimental (`settings/experimental/experimental.tsx`): Rune's own Readability, Styled menus (macOS), Snooze tabs and Voice calls; then the host's Developer section (Rewind).
 
 use opencode_i18n::{key, t};
 use opencode_ui::palette::Pal;
@@ -104,6 +104,12 @@ pub const PREFERENCES: &[PreferenceRow] = &[
     exp_switch("settings-find-previews", "find-previews-switch", key!("rune.settings.experimental.row.findPreviews.title"), key!("rune.settings.experimental.row.findPreviews.description"), Settings::find_previews, |x, on| x.find_previews = Some(on), "find search preview matches results wheel marker rail jump"),
     #[cfg(target_os = "macos")]
     exp_switch("settings-styled-menus", "styled-menus-switch", key!("rune.settings.experimental.row.styledMenus.title"), key!("rune.settings.experimental.row.styledMenus.description"), Settings::styled_menus, |x, on| x.styled_menus = Some(on), "styled menus drawn popover native nsmenu context menu"),
+    #[cfg(not(target_arch = "wasm32"))]
+    super::voice_call::SWITCH,
+    #[cfg(not(target_arch = "wasm32"))]
+    super::voice_call::SOURCE,
+    #[cfg(not(target_arch = "wasm32"))]
+    super::voice_call::CONNECTION,
 ];
 
 pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
@@ -123,6 +129,8 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
         let insert_at = usize::from(rows.first().is_some_and(|(k, _)| *k == "settings-question-composer"));
         rows.insert(insert_at, ("settings-mcp-apps", row));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    rows.extend(super::voice_call::fields(s, p));
     let developer = s.developer_section(p).map(|section| super::revealable(s, p, "record-glitches", 0.0, section));
     let body = col()
         .w_full()
