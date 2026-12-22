@@ -21,6 +21,7 @@ pub mod saved;
 pub mod selection;
 pub mod view;
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -28,7 +29,7 @@ use opencode_kit::model::CommentOrigin;
 use opencode_kit::servers::ServerKey;
 use opencode_ui::popup::Menu;
 use rune::machine::{Attempt, Seq};
-use rune::{El, TextEdit, Tx, Waker};
+use rune::{El, TextEdit, Tx, WakeKey, Waker};
 use rune_kit::diff::Side;
 use serde_json::Value;
 
@@ -44,6 +45,9 @@ pub use machine::{Mode, Range};
 pub use saved::poll as poll_saved;
 
 use crate::quote::QuoteHost;
+
+/// Unique even ASCII `WakeKey` (`b"lnc_foc0"`, LSB `0`) for pending line-comment focus timeouts.
+const LINE_CMT_FOCUS_WAKE_KEY: WakeKey = WakeKey::new(0x6c6e_635f_666f_6330);
 
 /// Callback invoked when a line-comment card's popup menu closes.
 pub type CommentMenuPick = Rc<dyn Fn(&mut dyn LineCommentsHost, Option<&str>, &mut Tx)>;
@@ -302,6 +306,7 @@ pub struct LineComments {
     pub by_server: HashMap<ServerKey, HashMap<String, SessionComments>>,
     next: u64,
     focus_seq: Seq,
+    focus_wake: Cell<Option<f64>>,
     field_seq: Seq,
     mode_rev: u64,
     poll: host::PollCache,
@@ -434,6 +439,37 @@ impl LineComments {
         self.mention_fetch.set_waker(waker);
     }
 
+    /// Earliest finite pending focus-timeout deadline across all sessions, if any.
+    fn earliest_focus_due(&self) -> Option<f64> {
+        self.by_server
+            .values()
+            .flat_map(HashMap::values)
+            .filter_map(|s| s.focus.deadline().map(|(_, due)| due).filter(|due| due.is_finite()))
+            .min_by(f64::total_cmp)
+    }
+
+    /// Cancels `LINE_CMT_FOCUS_WAKE_KEY` when previously armed, without bumping tracking (`Cell`).
+    pub(super) fn cancel_focus_wake(&self, tx: &mut Tx) {
+        if self.focus_wake.take().is_some() {
+            tx.cancel_wake(LINE_CMT_FOCUS_WAKE_KEY);
+        }
+    }
+
+    /// Arms, updates, or cancels `LINE_CMT_FOCUS_WAKE_KEY` for this window's earliest pending
+    /// focus timer without bumping reactive tracking (`Cell`).
+    pub(super) fn sync_focus_wake(&self, tx: &mut Tx) {
+        if let Some(due) = self.earliest_focus_due() {
+            let now = tx.clock();
+            if self.focus_wake.get().is_some_and(|prev| prev > now && prev.to_bits() == due.to_bits()) {
+                return;
+            }
+            self.focus_wake.set(Some(due));
+            tx.wake_at_key(LINE_CMT_FOCUS_WAKE_KEY, due);
+        } else {
+            self.cancel_focus_wake(tx);
+        }
+    }
+
     /// Looks up `(server, sid)` with an O(1) exact probe, falling back to an alias scan via `same_peer`.
     #[inline] pub fn session_matching(&self, server: &ServerKey, sid: &str, same_peer: impl Fn(&ServerKey, &ServerKey) -> bool) -> Option<&SessionComments> { self.session_matching_dyn(server, sid, &same_peer) }
 
@@ -539,6 +575,49 @@ impl LineComments {
         record_forgotten: bool,
     ) {
         self.forget_server_dyn(server, &same_peer, &normalize, record_forgotten);
+    }
+
+    /// Records that `(server, sid)` was cleared before the initial saved-comment read landed so
+    /// loaded rows are dropped and deleted instead of resurrected.
+    #[inline]
+    pub fn record_cleared_session(
+        &mut self,
+        server: &ServerKey,
+        sid: &str,
+        same_peer: impl Fn(&ServerKey, &ServerKey) -> bool,
+    ) {
+        self.saved.record_cleared_session(server, sid, same_peer);
+    }
+
+    /// Records that comment `id` on `(server, sid)` was deleted before the initial saved-comment
+    /// read landed so it is filtered out when storage finishes loading.
+    #[inline]
+    pub fn record_deleted_comment(
+        &mut self,
+        server: &ServerKey,
+        sid: &str,
+        id: &str,
+        same_peer: impl Fn(&ServerKey, &ServerKey) -> bool,
+    ) {
+        self.saved.record_deleted_comment(server, sid, id, same_peer);
+    }
+
+    /// Removes a pending pre-read deletion tombstone when a comment with `id` is added again.
+    #[inline]
+    pub fn unrecord_deleted_comment(
+        &mut self,
+        server: &ServerKey,
+        sid: &str,
+        id: &str,
+        same_peer: impl Fn(&ServerKey, &ServerKey) -> bool,
+    ) {
+        self.saved.unrecord_deleted_comment(server, sid, id, same_peer);
+    }
+
+    /// Whether any pre-read deletion tombstones are recorded while awaiting the initial read.
+    #[inline]
+    pub fn has_deleted_comment_tombstones(&self) -> bool {
+        self.saved.has_deleted_ids()
     }
 }
 
