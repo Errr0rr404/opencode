@@ -490,7 +490,10 @@ pub fn scan_roots() -> Vec<(Tier, PathBuf)> {
         }
         if let Some(data) = (env.data_dir)() {
             push(Tier::User, data.join("plugins"));
-            if let Some(parent) = data.parent() {
+            // A build with its own data (`own_data`) leaves the normal app's plugins alone.
+            if option_env!("OPENCODE_RUNE_OWN_DATA").is_none()
+                && let Some(parent) = data.parent()
+            {
                 push(Tier::User, parent.join("rune-opencode").join("plugins"));
             }
         }

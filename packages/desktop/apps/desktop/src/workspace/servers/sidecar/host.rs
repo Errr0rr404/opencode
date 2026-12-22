@@ -70,6 +70,11 @@ pub struct SidecarEnv {
     pub managed_allowed: fn() -> bool,
     /// Whether the local server is currently disabled via CLI/env override or persisted setting.
     pub local_server_disabled: fn() -> bool,
+    /// Variables that keep the server's files apart from a normal OpenCode's; empty unless this
+    /// build has its own data.
+    pub own_env: fn() -> Vec<(&'static str, String)>,
+    /// The server's port when this build has its own data.
+    pub own_port: fn() -> Option<u16>,
 }
 
 static ENV: OnceLock<SidecarEnv> = OnceLock::new();
@@ -98,4 +103,12 @@ pub(super) fn managed_allowed() -> bool {
 
 pub(super) fn local_server_disabled() -> bool {
     ENV.get().is_some_and(|e| (e.local_server_disabled)())
+}
+
+pub(super) fn own_env() -> Vec<(&'static str, String)> {
+    ENV.get().map_or_else(Vec::new, |e| (e.own_env)())
+}
+
+pub(super) fn own_port() -> Option<u16> {
+    ENV.get().and_then(|e| (e.own_port)())
 }

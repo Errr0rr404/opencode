@@ -99,6 +99,10 @@ fn apply_service_overrides(env: &mut BTreeMap<String, String>, isolated: bool) {
     if isolated && let Some(data) = super::host::data_dir() {
         env.insert("XDG_STATE_HOME".into(), data.to_string_lossy().into_owned());
     }
+    // After the login shell's, which may name the normal OpenCode's folders.
+    for (key, value) in super::host::own_env() {
+        env.insert(key.into(), value);
+    }
 
     apply_loopback_no_proxy(env);
 }

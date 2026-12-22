@@ -70,6 +70,11 @@ const SERVICE_FILE: &str = match option_env!("OPENCODE_RUNE_SERVICE_FILE") {
     None => "service.json",
 };
 
+/// A build that keeps its own data beside the normal OpenCode's never takes over a server that
+/// isn't its own.
+#[cfg(not(target_arch = "wasm32"))]
+const OWN_DATA: bool = option_env!("OPENCODE_RUNE_OWN_DATA").is_some();
+
 /// The registration written by the bundled CLI, unless Desktop explicitly uses the local channel.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn registration_filename(var: impl Fn(&str) -> Option<OsString>) -> &'static str {
@@ -88,7 +93,7 @@ fn candidate_paths(var: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     [
         xdg("XDG_STATE_HOME", &[".local", "state"]).map(|d| d.join("opencode").join(registration_filename(&var))),
         set("OPENCODE_CONFIG_DIR").map(|d| d.join(SERVICE_FILE)),
-        xdg("XDG_CONFIG_HOME", &[".config"]).map(|d| d.join("opencode").join(SERVICE_FILE)),
+        xdg("XDG_CONFIG_HOME", &[".config"]).filter(|_| !OWN_DATA).map(|d| d.join("opencode").join(SERVICE_FILE)),
     ]
     .into_iter()
     .flatten()
@@ -213,7 +218,7 @@ fn discover_with_service(default: &Server, explicit_env_url: bool, svc: Option<L
     if default.media_refs {
         fallback = fallback.with_media_refs();
     }
-    let fallback_up = fallback.reachable();
+    let fallback_up = !OWN_DATA && fallback.reachable();
     if fallback_up && answers(&fallback) {
         return (fallback, Some(true));
     }

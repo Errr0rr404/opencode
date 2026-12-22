@@ -154,6 +154,9 @@ mod macos {
         if crate::headless() || crate::dirs::rooted() {
             return InstallResult::Failed("CLI installation is unavailable in headless mode.".into());
         }
+        if crate::own_data::NAME.is_some() {
+            return InstallResult::Failed("This app leaves the `opencode` command to the normal OpenCode.".into());
+        }
         let Some(source) = find_bundled_cli() else {
             return InstallResult::Failed(
                 "Bundled opencode-cli was not found in this build. Install from a packaged macOS app bundle."

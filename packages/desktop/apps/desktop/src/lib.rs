@@ -515,6 +515,8 @@ pub fn run_native() {
     #[cfg(windows)]
     servers::sidecar::trampoline::run_if_asked();
     askpass::run_if_asked();
+    #[cfg(target_os = "macos")]
+    own_data::enter();
     stdio::sanitize_and_attach_console();
     // Windows: shed inherited PCA compat layers before spawning any child (e.g. relaunched app)
     // and leave the install folder so an update helper's CWD cannot lock it during swap.

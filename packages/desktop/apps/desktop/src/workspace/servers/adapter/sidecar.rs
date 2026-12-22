@@ -127,6 +127,8 @@ pub(crate) fn init_sidecar() {
         rooted: crate::dirs::rooted,
         managed_allowed: || !crate::headless() && has_local_server_slot(),
         local_server_disabled,
+        own_env: crate::own_data::env,
+        own_port: crate::own_data::port,
     });
 }
 

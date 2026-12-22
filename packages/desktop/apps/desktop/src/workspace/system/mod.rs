@@ -11,5 +11,6 @@ pub mod install_cli;
 pub mod jump_list;
 pub mod notifications;
 pub mod open_in;
+pub mod own_data;
 pub mod sounds;
 pub mod speech;

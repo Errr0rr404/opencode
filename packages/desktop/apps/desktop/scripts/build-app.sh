@@ -30,7 +30,11 @@
 #   OPENCODE_RUNE_BUNDLE_CLI     (0 skips bundling Contents/Resources/opencode-cli + opencode-cli.version from npm;
 #                                 default 1, matching official Desktop)
 #   OPENCODE_RUNE_VOICE          (1 builds packages/voice and ships it as Contents/MacOS/opencode-voice, which
-#                                 voice calls need; 0 until the release's signing step signs it)
+#                                 voice calls need, and turns the call button on until the user chooses; 0 until
+#                                 the release's signing step signs it)
+#   OPENCODE_RUNE_OWN_DATA       (a short name such as "voice": the app keeps its settings, sessions, server and
+#                                 OpenCode config in folders of its own, so it runs beside a normal OpenCode;
+#                                 see apps/desktop/src/workspace/system/own_data.rs. Unset: the shared folders)
 #   OPENCODE_RUNE_LAYERS        (1 ships part of the app's code as a library in Contents/Frameworks beside a
 #                                 smaller exe (apps/desktop/layers/layers.txt), so the first launch of a new
 #                                 build waits for the largest file and not for all the code; so does a pull
@@ -755,7 +759,7 @@ cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE"
 cp "$ROOT/THIRD_PARTY_NOTICES.md" "$APP/Contents/Resources/THIRD_PARTY_NOTICES.md"
 
 ESC_NAME=$(xml_escape "$APP_NAME")
-ESC_PRODUCT=$(xml_escape "$PRODUCT_NAME")
+ESC_PRODUCT=$(xml_escape "${OPENCODE_RUNE_APP_NAME:-$PRODUCT_NAME}")
 ESC_EXE=$(xml_escape "$EXE_NAME")
 ESC_ID=$(xml_escape "$BUNDLE_ID")
 ESC_SCHEME=$(xml_escape "$URL_SCHEME")

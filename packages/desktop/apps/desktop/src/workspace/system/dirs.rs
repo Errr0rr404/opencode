@@ -22,6 +22,9 @@
 //! under its root). Stable and beta builds keep `rune-opencode.stable` and `rune-opencode.beta`
 //! (apps of their own beside dev's, as OpenCode Desktop's Dev, Beta and production apps are);
 //! dev keeps `rune-opencode`. The browser engine's folder stays shared.
+//!
+//! A build with `OPENCODE_RUNE_OWN_DATA=<name>` ([`crate::own_data`]) keeps `rune-opencode.<name>`
+//! in every profile, a browser engine folder and an update folder of its own, and imports nothing.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -42,7 +45,8 @@ pub(crate) fn app() -> Option<&'static AppDirs> {
         if dirs.is_rooted() {
             return Some(dirs);
         }
-        AppDirs::new(if cfg!(debug_assertions) { DEBUG_APP_ID } else { release_id() })
+        let debug = cfg!(debug_assertions) && crate::own_data::NAME.is_none();
+        AppDirs::new(if debug { DEBUG_APP_ID } else { release_id() })
     })
     .as_ref()
 }
@@ -55,6 +59,9 @@ fn release_id() -> &'static str {
 }
 
 fn pr_id() -> String {
+    if let Some(name) = crate::own_data::NAME {
+        return format!("{APP_ID}.{name}");
+    }
     let pr = option_env!("OPENCODE_RUNE_BUNDLE_ID").and_then(|id| {
         id.strip_prefix("ai.opencode.desktop.pr.")
             .or_else(|| id.strip_prefix("anomaly.opencode-rune.pr."))
@@ -116,6 +123,9 @@ pub fn motion_log() -> Option<PathBuf> {
 /// app's cache folder elsewhere.
 pub fn updates() -> Option<PathBuf> {
     let app = app()?;
+    if crate::own_data::NAME.is_some() {
+        return Some(app.cache().join("Updates"));
+    }
     #[cfg(target_os = "macos")]
     let cache = {
         let bundle = match option_env!("OPENCODE_RUNE_BUILD_CHANNEL") {
@@ -138,6 +148,9 @@ pub fn updates() -> Option<PathBuf> {
 ///   `perf/launch.bench.ts`, which places its fixture under `config/ai.opencode.desktop`).
 pub fn official() -> Vec<PathBuf> {
     let Some(app) = app() else { return Vec::new() };
+    if crate::own_data::NAME.is_some() {
+        return Vec::new();
+    }
     let names: &[&str] = if app.is_rooted() || cfg!(debug_assertions) {
         &["ai.opencode.desktop.dev", "ai.opencode.desktop"]
     } else {
@@ -154,7 +167,11 @@ pub fn official() -> Vec<PathBuf> {
 /// with every Rune app: beside this app's, so `RUNE_DIRS_ROOT` moves them too.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn engine() -> Option<AppDirs> {
-    Some(app()?.sibling("co.anomaly.opencode"))
+    let app = app()?;
+    Some(match crate::own_data::NAME {
+        Some(name) => app.sibling(&format!("co.anomaly.opencode.{name}")),
+        None => app.sibling("co.anomaly.opencode"),
+    })
 }
 
 /// The folder the Hex dictation app writes its endpoint file to.

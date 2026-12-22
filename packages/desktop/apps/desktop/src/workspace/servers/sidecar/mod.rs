@@ -738,6 +738,9 @@ fn ensure_service(mode: ConnectMode, policy: VersionPolicy, disposed: &AtomicBoo
         command.push("0.0.0.0".into());
         command.push("--port".into());
         command.push(0x0c0c_u16.to_string());
+    } else if let Some(port) = host::own_port() {
+        command.push("--port".into());
+        command.push(port.to_string());
     }
 
     let run = |req_version: Option<&str>| {

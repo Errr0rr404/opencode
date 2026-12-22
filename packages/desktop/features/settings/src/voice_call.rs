@@ -21,8 +21,14 @@ named_enum! {
     } default Aws
 }
 
+/// Whether calls are on before anyone chose: only in an app that ships the voice program with it
+/// (`OPENCODE_RUNE_VOICE=1` in `apps/desktop/scripts/build-app.sh`).
+fn on_by_default() -> bool {
+    option_env!("OPENCODE_RUNE_VOICE") == Some("1")
+}
+
 /// An empty text means the voice program's own default.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VoiceCallSettings {
     pub enabled: bool,
     pub source: VoiceSource,
@@ -37,6 +43,12 @@ pub struct VoiceCallSettings {
     /// Where the gateway's key is found: a file, or the name of an environment variable. Never the
     /// key itself.
     pub gateway_key: String,
+}
+
+impl Default for VoiceCallSettings {
+    fn default() -> Self {
+        Self::from_json(&Value::Null)
+    }
 }
 
 impl VoiceCallSettings {
@@ -64,7 +76,7 @@ impl VoiceCallSettings {
     pub fn from_json(v: &Value) -> Self {
         let text = |key: &str| v[key].as_str().unwrap_or_default().to_owned();
         Self {
-            enabled: v["enabled"].as_bool().unwrap_or_default(),
+            enabled: v["enabled"].as_bool().unwrap_or_else(on_by_default),
             source: VoiceSource::parse(v["source"].as_str()),
             connection: Connection::parse(v["connection"].as_str()),
             models_folder: text("modelsFolder"),

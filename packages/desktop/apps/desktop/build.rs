@@ -24,6 +24,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_BUNDLE_ID");
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_URL_SCHEME");
     println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_TRACK_GIT_HEAD");
+    println!("cargo:rerun-if-env-changed=OPENCODE_RUNE_OWN_DATA");
     #[allow(clippy::disallowed_methods)]
     let env = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     // A build recording the profile-guided optimisation profile (`apps/desktop/scripts/pgo.ps1`) writes it
