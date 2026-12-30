@@ -88,13 +88,20 @@ fn lost_session(s: &App) -> Option<&str> {
 /// models.
 #[cfg(not(target_arch = "wasm32"))]
 fn page(s: &App) -> Page {
+    use crate::connect::ConnectHost as _;
+    use crate::connect::picker_reads::DraftChoices;
     let route = rune::Tracked::untracked(&s.route);
     let base = match rune::Tracked::untracked(&s.source) {
         crate::Source::Live { server, .. } => &*server.base,
         _ => "",
     };
-    let loading = matches!(route, crate::Route::Draft(_))
-        && s.picker_reads().draft_choices(s.draft_dir()) == crate::connect::picker_reads::DraftChoices::Loading;
+    let loading = match s.picker_reads().draft_choices(s.draft_dir()) {
+        _ if !matches!(route, crate::Route::Draft(_)) => None,
+        DraftChoices::Loading => Some(15.0),
+        // A server that has just started lists its models before it knows them all.
+        DraftChoices::Ready if !s.model_ready() => Some(8.0),
+        DraftChoices::Ready | DraftChoices::Unavailable => None,
+    };
     Page { key: format!("{base} {} {route:?}", s.draft_dir()), loading }
 }
 

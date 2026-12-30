@@ -192,9 +192,7 @@ impl App {
                 }
             }
         }
-        let resolved = self.picked_choice().1.unwrap_or_else(|| self.selection().model);
-        let loaded = self.composer_ext.pickers.models_loaded();
-        if resolved.id.is_empty() || (loaded && !self.composer_ext.pickers.is_model_available(&resolved)) {
+        if !self.model_ready() {
             crate::status_toast::say(
                 self,
                 opencode_i18n::t!("prompt.toast.modelAgentRequired.title"),
@@ -203,6 +201,13 @@ impl App {
             return false;
         }
         true
+    }
+
+    /// Whether a model is picked that the server has.
+    pub(crate) fn model_ready(&self) -> bool {
+        let resolved = self.picked_choice().1.unwrap_or_else(|| self.selection().model);
+        let pickers = &self.composer_ext.pickers;
+        !resolved.id.is_empty() && (!pickers.models_loaded() || pickers.is_model_available(&resolved))
     }
 
     pub(crate) fn hold_for_catalog(&mut self, mode: SubmitMode, tx: &mut Tx) {

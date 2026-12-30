@@ -36,22 +36,21 @@ pub struct Target {
 }
 
 /// What the window shows, for a press that has to wait.
-#[derive(PartialEq)]
 pub struct Page {
     /// Names the page. A press counts only for the page it was made on.
     pub key: String,
-    /// It still loads what a new session needs, so no call can start yet.
-    pub loading: bool,
+    /// It still loads what a new session needs. A press waits for it this many seconds at most:
+    /// nobody wants a microphone to open long after the press.
+    pub loading: Option<f64>,
 }
 
 /// A press on the call button of a page that was still loading.
 struct Pressed {
     page: String,
-    /// On the window's clock. Nobody wants a microphone to open long after the press.
-    until: f64,
+    /// On the window's clock.
+    at: f64,
 }
 
-const PATIENCE: f64 = 15.0;
 const PRESSED_WAKE_KEY: WakeKey = WakeKey::new(0x766f_6963_6563_616c);
 
 /// What the call needs from the app.
@@ -142,7 +141,9 @@ impl VoiceCall {
 
     /// Whether the wait of a press is over, now that the window shows `page`.
     pub fn press_due(&self, page: &Page, now: f64) -> bool {
-        self.pressed.as_ref().is_some_and(|pressed| !page.loading || page.key != pressed.page || now >= pressed.until)
+        self.pressed.as_ref().is_some_and(|pressed| {
+            page.key != pressed.page || page.loading.is_none_or(|patience| now >= pressed.at + patience)
+        })
     }
 
     /// The program said something that the window hasn't taken yet.
@@ -187,20 +188,19 @@ pub fn toggle(host: &mut dyn VoiceCallHost, tx: &mut Tx) {
     if host.voice_call().state.attempt().is_some() || !host.voice_call_possible() {
         return;
     }
-    // A failed load is tried again by the call, which leaves the page loading.
     if !wait_for_page(host, tx) && !call(host, tx) {
+        // The call tries a failed load again, which leaves the page loading.
         wait_for_page(host, tx);
     }
 }
 
 fn wait_for_page(host: &mut dyn VoiceCallHost, tx: &mut Tx) -> bool {
     let page = host.voice_call_page();
-    if page.loading {
-        let until = tx.clock() + PATIENCE;
-        host.voice_call_mut().pressed = Some(Pressed { page: page.key, until });
-        tx.wake_at_key(PRESSED_WAKE_KEY, until);
-    }
-    page.loading
+    let Some(patience) = page.loading else { return false };
+    let at = tx.clock();
+    host.voice_call_mut().pressed = Some(Pressed { page: page.key, at });
+    tx.wake_at_key(PRESSED_WAKE_KEY, at + patience);
+    true
 }
 
 /// Calls the session on screen. False when there is none; the app has said why.
@@ -216,11 +216,12 @@ fn call(host: &mut dyn VoiceCallHost, tx: &mut Tx) -> bool {
 
 /// Each frame: a press that waited for its page starts the call, or ends with the page.
 pub fn poll_press(host: &mut dyn VoiceCallHost, tx: &mut Tx) -> bool {
-    if !host.voice_call().pressed() {
-        return false;
-    }
+    let Some(at) = host.voice_call().pressed.as_ref().map(|pressed| pressed.at) else { return false };
     let page = host.voice_call_page();
     if !host.voice_call().press_due(&page, tx.clock()) {
+        if let Some(patience) = page.loading {
+            tx.wake_at_key(PRESSED_WAKE_KEY, at + patience);
+        }
         return false;
     }
     let pressed = host.voice_call_mut().pressed.take();
