@@ -34,11 +34,13 @@ pub(crate) fn is_active(s: &App) -> bool {
 }
 
 /// Untracked check for whether the voice program said something the window hasn't taken yet, or the
-/// session that a call waits for won't come.
+/// session that a call waits for won't come, or the wait of a press is over.
 pub(crate) fn needs_poll(s: &App) -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        s.kernel.slots.try_untracked(&VOICE_CALL).is_some_and(VoiceCall::needs_poll) || lost_session(s).is_some()
+        s.kernel.slots.try_untracked(&VOICE_CALL).is_some_and(VoiceCall::needs_poll)
+            || lost_session(s).is_some()
+            || press_due(s)
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -80,6 +82,26 @@ pub(crate) fn session_made(s: &mut App, id: &str) {
 fn lost_session(s: &App) -> Option<&str> {
     let id = s.kernel.slots.try_untracked(&VOICE_CALL)?.opening()?;
     (!rune::Tracked::untracked(&s.queue.starts).has(id)).then_some(id)
+}
+
+/// What a press on the call button may have to wait for: a new session needs the server's agents and
+/// models.
+#[cfg(not(target_arch = "wasm32"))]
+fn page(s: &App) -> Page {
+    let route = rune::Tracked::untracked(&s.route);
+    let base = match rune::Tracked::untracked(&s.source) {
+        crate::Source::Live { server, .. } => &*server.base,
+        _ => "",
+    };
+    let loading = matches!(route, crate::Route::Draft(_))
+        && s.picker_reads().draft_choices(s.draft_dir()) == crate::connect::picker_reads::DraftChoices::Loading;
+    Page { key: format!("{base} {} {route:?}", s.draft_dir()), loading }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn press_due(s: &App) -> bool {
+    let Some(call) = s.kernel.slots.try_untracked(&VOICE_CALL) else { return false };
+    call.pressed() && call.press_due(&page(s), *s.clock)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -134,6 +156,10 @@ impl VoiceCallHost for App {
             }
             _ => false,
         }
+    }
+
+    fn voice_call_page(&self) -> Page {
+        page(self)
     }
 
     fn voice_call_target(&mut self, tx: &mut Tx) -> Option<Target> {
@@ -208,7 +234,9 @@ impl Feature<App> for VoiceCallFeature {
                 .above("overlay.dictation"),
         );
         builder
-            .schedule(crate::tick::stage::INGEST_SERVERS, "voice_call.poll", |s, _, _| drop_lost_session(s) | poll(s))
+            .schedule(crate::tick::stage::INGEST_SERVERS, "voice_call.poll", |s, _, tx| {
+                drop_lost_session(s) | poll(s) | poll_press(s, tx)
+            })
             .after("dictation.poll");
     }
 }

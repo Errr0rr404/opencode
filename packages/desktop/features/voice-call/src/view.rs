@@ -54,12 +54,13 @@ fn call_button(host: &dyn VoiceCallHost, p: &Pal) -> Option<El> {
         .focus_inset(p)
         .hover(p.hover)
         .press(p.pressed);
+    let waits = host.voice_call().pressed();
     Some(match state {
-        State::Idle | State::Failed { .. } | State::Removing(_) => b
+        State::Idle | State::Failed { .. } | State::Removing(_) if !waits => b
             .label_static(t!("rune.voiceCall.start"))
             .help(t!("rune.voiceCall.start"))
             .child(icon(&PHONE, 16.0).color(p.icon_muted).motion(still)),
-        State::Opening(_) | State::Starting(_) => b
+        State::Idle | State::Failed { .. } | State::Removing(_) | State::Opening(_) | State::Starting(_) => b
             .label_static(t!("rune.voiceCall.hangUp"))
             .help(t!("rune.voiceCall.hangUp"))
             .fill(p.layer2)

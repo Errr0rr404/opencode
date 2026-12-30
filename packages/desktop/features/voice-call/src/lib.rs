@@ -13,7 +13,7 @@ pub mod protocol;
 mod view;
 
 use rune::machine::Seq;
-use rune::{Tx, Waker};
+use rune::{Tx, WakeKey, Waker};
 
 pub use machine::{Call, Caption, Event, Live, State};
 use machine::{Effect, step};
@@ -35,6 +35,25 @@ pub struct Target {
     pub ready: bool,
 }
 
+/// What the window shows, for a press that has to wait.
+#[derive(PartialEq)]
+pub struct Page {
+    /// Names the page. A press counts only for the page it was made on.
+    pub key: String,
+    /// It still loads what a new session needs, so no call can start yet.
+    pub loading: bool,
+}
+
+/// A press on the call button of a page that was still loading.
+struct Pressed {
+    page: String,
+    /// On the window's clock. Nobody wants a microphone to open long after the press.
+    until: f64,
+}
+
+const PATIENCE: f64 = 15.0;
+const PRESSED_WAKE_KEY: WakeKey = WakeKey::new(0x766f_6963_6563_616c);
+
 /// What the call needs from the app.
 pub trait VoiceCallHost: opencode_kernel::AppEnv {
     fn voice_call(&self) -> &VoiceCall;
@@ -45,6 +64,7 @@ pub trait VoiceCallHost: opencode_kernel::AppEnv {
     /// Whether a call can start here: a session of a live server is on screen, or a new one that it
     /// can create.
     fn voice_call_possible(&self) -> bool;
+    fn voice_call_page(&self) -> Page;
     /// The session on screen. A new-session page starts its session first.
     fn voice_call_target(&mut self, tx: &mut Tx) -> Option<Target>;
     /// Whether the message box, or a request in its place, is on screen for the card to stand on.
@@ -68,6 +88,7 @@ pub struct VoiceCall {
     attempts: Seq,
     inbox: Inbox,
     process: Option<Process>,
+    pressed: Option<Pressed>,
 }
 
 impl VoiceCall {
@@ -96,6 +117,9 @@ impl VoiceCall {
 
     /// Changes only when the call button looks different, never with captions or levels.
     pub fn button_stamp(&self) -> u8 {
+        if self.pressed() {
+            return 1;
+        }
         match self.state {
             State::Idle | State::Failed { .. } | State::Removing(_) => 0,
             State::Opening(_) | State::Starting(_) => 1,
@@ -109,6 +133,16 @@ impl VoiceCall {
             State::Opening(call) => Some(&call.start.session),
             _ => None,
         }
+    }
+
+    /// The button was pressed, and the call starts once the page has loaded.
+    pub fn pressed(&self) -> bool {
+        self.pressed.is_some()
+    }
+
+    /// Whether the wait of a press is over, now that the window shows `page`.
+    pub fn press_due(&self, page: &Page, now: f64) -> bool {
+        self.pressed.as_ref().is_some_and(|pressed| !page.loading || page.key != pressed.page || now >= pressed.until)
     }
 
     /// The program said something that the window hasn't taken yet.
@@ -145,16 +179,56 @@ pub fn toggle(host: &mut dyn VoiceCallHost, tx: &mut Tx) {
     if host.voice_call().active() {
         return act(host, Event::HangUp, tx);
     }
+    if host.voice_call().pressed() {
+        host.voice_call_mut().pressed = None;
+        return tx.cancel_wake(PRESSED_WAKE_KEY);
+    }
     // While the models are being deleted no call can start, so no session may either.
     if host.voice_call().state.attempt().is_some() || !host.voice_call_possible() {
         return;
     }
+    // A failed load is tried again by the call, which leaves the page loading.
+    if !wait_for_page(host, tx) && !call(host, tx) {
+        wait_for_page(host, tx);
+    }
+}
+
+fn wait_for_page(host: &mut dyn VoiceCallHost, tx: &mut Tx) -> bool {
+    let page = host.voice_call_page();
+    if page.loading {
+        let until = tx.clock() + PATIENCE;
+        host.voice_call_mut().pressed = Some(Pressed { page: page.key, until });
+        tx.wake_at_key(PRESSED_WAKE_KEY, until);
+    }
+    page.loading
+}
+
+/// Calls the session on screen. False when there is none; the app has said why.
+fn call(host: &mut dyn VoiceCallHost, tx: &mut Tx) -> bool {
     host.before_voice_call(tx);
-    let Some(target) = host.voice_call_target(tx) else { return };
+    let Some(target) = host.voice_call_target(tx) else { return false };
     let attempt = host.voice_call_mut().attempts.next();
     let start = Start { server: target.server, session: target.session };
     let call = Call { attempt, title: target.title.into(), start: Box::new(start) };
     act(host, if target.ready { Event::Dial(call) } else { Event::Wait(call) }, tx);
+    true
+}
+
+/// Each frame: a press that waited for its page starts the call, or ends with the page.
+pub fn poll_press(host: &mut dyn VoiceCallHost, tx: &mut Tx) -> bool {
+    if !host.voice_call().pressed() {
+        return false;
+    }
+    let page = host.voice_call_page();
+    if !host.voice_call().press_due(&page, tx.clock()) {
+        return false;
+    }
+    let pressed = host.voice_call_mut().pressed.take();
+    tx.cancel_wake(PRESSED_WAKE_KEY);
+    if pressed.is_some_and(|pressed| pressed.page == page.key) && host.voice_call_possible() {
+        call(host, tx);
+    }
+    true
 }
 
 /// How creating `session` went, for the call that waits for it.
@@ -169,6 +243,9 @@ pub fn session_settled(host: &mut dyn VoiceCallHost, session: &str, made: bool) 
 
 /// Ends the call of a window that goes out of sight: nobody could see that the microphone is on.
 pub fn hang_up(host: &mut dyn VoiceCallHost) {
+    if host.voice_call().pressed() {
+        host.voice_call_mut().pressed = None;
+    }
     dispatch(host, Event::HangUp);
 }
 
