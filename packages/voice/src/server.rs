@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::protocol;
-use crate::status::{Decision, ServerEvent};
+use crate::status::{Decision, ServerEvent, Step};
 
 const EVENTS: &[&str] = &[
     "session.created",
@@ -24,6 +24,7 @@ const EVENTS: &[&str] = &[
     "session.text.ended",
     "session.tool.input.started",
     "session.tool.called",
+    "session.tool.progress",
     "session.tool.success",
     "session.tool.failed",
     "permission.asked",
@@ -298,6 +299,15 @@ impl Filter {
             "session.text.ended" => ServerEvent::TextEnded(text(&data["text"])),
             "session.tool.input.started" => ServerEvent::ToolNamed { id: text(&data["id"]), name: text(&data["name"]) },
             "session.tool.called" => ServerEvent::ToolCalled { id: text(&data["id"]), input: data["input"].clone() },
+            "session.tool.progress" => {
+                let calls = data["metadata"]["toolCalls"].as_array()?;
+                let step = |call: &Value| Step {
+                    name: text(&call["tool"]),
+                    input: call["input"].clone(),
+                    running: call["status"] == "running",
+                };
+                ServerEvent::ToolSteps { id: text(&data["id"]), steps: calls.iter().map(step).collect() }
+            }
             "session.tool.success" | "session.tool.failed" => ServerEvent::ToolEnded { id: text(&data["id"]) },
             _ => return None,
         })

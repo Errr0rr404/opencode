@@ -33,6 +33,13 @@ impl Decision {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Step {
+    pub name: String,
+    pub input: Value,
+    pub running: bool,
+}
+
 /// What the server says about the session on the call.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerEvent {
@@ -56,6 +63,11 @@ pub enum ServerEvent {
     ToolCalled {
         id: String,
         input: Value,
+    },
+    /// The tools a running `execute` has used so far, oldest first.
+    ToolSteps {
+        id: String,
+        steps: Vec<Step>,
     },
     ToolEnded {
         id: String,
@@ -131,15 +143,20 @@ impl Tracker {
                 self.names.insert(id.clone(), name.clone());
             }
             ServerEvent::ToolCalled { id, input } => {
-                let name = self.names.get(id).map_or("", String::as_str);
-                if matches!(name, "edit" | "write" | "patch")
-                    && let Some(file) = file(input)
-                    && !self.edited.contains(&file)
-                {
-                    self.edited.push(file);
-                }
-                self.last_activity = describe(name, input);
+                let name = self.names.get(id).cloned().unwrap_or_default();
+                self.changes(&name, input);
+                self.last_activity = describe(&name, input);
                 self.running.push((id.clone(), self.last_activity.clone()));
+            }
+            ServerEvent::ToolSteps { id, steps } => {
+                for step in steps {
+                    self.changes(&step.name, &step.input);
+                }
+                let Some(step) = steps.iter().rfind(|step| step.running).or(steps.last()) else { return };
+                self.last_activity = describe(&step.name, &step.input);
+                if let Some((_, doing)) = self.running.iter_mut().find(|(running, _)| running == id) {
+                    doing.clone_from(&self.last_activity);
+                }
             }
             ServerEvent::ToolEnded { id } => {
                 self.names.remove(id);
@@ -151,6 +168,15 @@ impl Tracker {
             ServerEvent::DecisionDone { id, .. } => self.pending.retain(|pending| pending.id != *id),
             ServerEvent::DecisionsGone { helper } => self.pending.retain(|pending| pending.helper != *helper),
             _ => {}
+        }
+    }
+
+    fn changes(&mut self, name: &str, input: &Value) {
+        if matches!(name, "edit" | "write" | "patch")
+            && let Some(file) = file(input)
+            && !self.edited.contains(&file)
+        {
+            self.edited.push(file);
         }
     }
 
@@ -215,7 +241,11 @@ impl Tracker {
 }
 
 fn file(input: &Value) -> Option<String> {
-    let path = ["filePath", "path", "file_path"].iter().find_map(|key| input.get(key)?.as_str())?;
+    let path = ["filePath", "path", "file_path"].iter().find_map(|key| input.get(key)?.as_str());
+    // A patch names its files inside its text.
+    let patched =
+        || input.get("patchText")?.as_str()?.lines().find_map(|line| line.split_once(" File: ")).map(|at| at.1);
+    let path = path.or_else(patched)?.trim();
     let name = path.rsplit(['/', '\\']).next()?;
     Some(spoken(name)).filter(|name| !name.is_empty())
 }
@@ -276,6 +306,32 @@ mod tests {
         );
         t.apply(&ServerEvent::Succeeded, 130_000);
         assert_eq!(t.answer(131_000), "I'm not working on anything now. The last task finished.");
+    }
+
+    #[test]
+    fn looks_into_what_execute_does() {
+        let mut t = Tracker::default();
+        t.apply(&ServerEvent::Started, 0);
+        call(&mut t, "x", "execute", json!({"code": "await tools.shell({ command: 'npm test' })"}), 0);
+        let step = |name: &str, input: Value, running| Step { name: name.into(), input, running };
+        let read = step("read", json!({"path": "src/login.ts"}), true);
+        t.apply(&ServerEvent::ToolSteps { id: "x".into(), steps: vec![read.clone()] }, 0);
+        assert_eq!(t.progress(), "I'm reading login dot ts now.");
+        assert!(!t.news());
+        let patch = json!({"patchText": "*** Begin Patch\n*** Update File: src/login.ts\n@@\n-a\n+b"});
+        let steps = vec![
+            Step { running: false, ..read },
+            step("patch", patch, false),
+            step("shell", json!({"command": "npm test"}), true),
+        ];
+        t.apply(&ServerEvent::ToolSteps { id: "x".into(), steps }, 0);
+        assert!(t.news());
+        assert_eq!(
+            t.answer(20_000),
+            "I'm still on it, 20 seconds in. Right now I'm running the tests. So far I've changed login dot ts."
+        );
+        t.apply(&ServerEvent::ToolSteps { id: "x".into(), steps: vec![] }, 0);
+        assert_eq!(t.progress(), "I'm running the tests now.");
     }
 
     fn asked(id: &str, helper: Option<&str>) -> ServerEvent {

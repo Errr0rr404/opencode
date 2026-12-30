@@ -400,6 +400,7 @@ impl Call {
             }
             ServerEvent::ToolNamed { .. }
             | ServerEvent::ToolCalled { .. }
+            | ServerEvent::ToolSteps { .. }
             | ServerEvent::ToolEnded { .. }
             | ServerEvent::DecisionsGone { .. } => {}
         }

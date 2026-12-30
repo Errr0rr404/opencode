@@ -133,16 +133,22 @@ impl Models {
     pub fn download(&self, mut progress: impl FnMut(u64, u64)) -> Result<(), String> {
         let total = self.missing_bytes();
         let mut done = 0;
-        for file in self.missing() {
-            self.fetch(file, |bytes| {
-                done += bytes;
-                progress(done, total);
-            })?;
-            if file.name == STT.name {
-                self.unpack().map_err(|error| format!("could not unpack {}: {error}", file.name))?;
+        // Unpacking takes a while, so it goes on behind the files that come after the archive.
+        std::thread::scope(|scope| {
+            let mut unpacking = None;
+            for file in self.missing() {
+                self.fetch(file, |bytes| {
+                    done += bytes;
+                    progress(done, total);
+                })?;
+                if file.name == STT.name {
+                    unpacking = Some(scope.spawn(|| self.unpack()));
+                }
             }
-        }
-        Ok(())
+            let Some(unpacking) = unpacking else { return Ok(()) };
+            let unpacked = unpacking.join().unwrap_or_else(|_| Err(std::io::Error::other("it stopped halfway")));
+            unpacked.map_err(|error| format!("could not unpack {}: {error}", STT.name))
+        })
     }
 
     /// Deletes only what this program put there.
