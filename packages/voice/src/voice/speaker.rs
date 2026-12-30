@@ -1,5 +1,6 @@
 //! Turns lines of text into speech, piece by piece as it is made.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 
@@ -46,9 +47,28 @@ impl Speaker {
         Ok(speaker)
     }
 
-    pub fn run(&self, lines: &mpsc::Receiver<Line>, stops: &Arc<AtomicU64>, report: &Report) {
-        for Line { stops: asked, id, text } in lines {
+    /// Says `lines`. Whenever there is nothing to say, one of the `often` is made for later.
+    pub fn run(&self, lines: &mpsc::Receiver<Line>, often: &[&str], stops: &Arc<AtomicU64>, report: &Report) {
+        let mut ready = HashMap::new();
+        let mut often = often.iter();
+        loop {
+            let line = match lines.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => match often.next() {
+                    Some(text) => {
+                        ready.insert(*text, self.make(text));
+                        continue;
+                    }
+                    None => lines.recv().ok(),
+                },
+                line => line.ok(),
+            };
+            let Some(Line { stops: asked, id, text }) = line else { return };
             if stops.load(Ordering::SeqCst) != asked {
+                continue;
+            }
+            if let Some(samples) = ready.get(text.as_str()) {
+                report(Event::Audio { id, samples: skip_silence(samples).to_vec() });
+                report(Event::AudioEnd { id });
                 continue;
             }
             let (say_stops, say_report) = (stops.clone(), report.clone());
@@ -73,12 +93,17 @@ impl Speaker {
             self.generate(text, most, say);
             return;
         }
-        let samples = until_it_ends(most, || {
+        say(&self.make(text));
+    }
+
+    /// Makes a short line whole.
+    fn make(&self, text: &str) -> Vec<f32> {
+        let most = most_frames(text);
+        until_it_ends(most, || {
             let (tx, rx) = mpsc::channel();
             self.generate(text, most, move |samples| tx.send(samples.to_vec()).is_ok());
             rx.try_iter().flatten().collect()
-        });
-        say(&samples);
+        })
     }
 
     fn generate(&self, text: &str, most: usize, mut say: impl FnMut(&[f32]) -> bool + 'static) {

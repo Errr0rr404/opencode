@@ -14,9 +14,25 @@ use crate::status::{ServerEvent, Tracker};
 const AHEAD: usize = 2;
 /// Older narration waiting beyond this is dropped when the session moves on. It stays on screen.
 const BACKLOG: usize = 2;
-/// A silent line sounds like a dropped call: first a remark after this long, then now and then.
-const FIRST_REMARK: u64 = 8_000;
-const NEXT_REMARK: u64 = 25_000;
+/// A silent line sounds like a dropped call. How long it may be silent before the first remark, the
+/// second and so on; with something new to tell never longer than `NEWS`.
+const REMARKS: [u64; 5] = [6_000, 10_000, 20_000, 30_000, 60_000];
+const NEWS: u64 = 10_000;
+/// An answer that begins sooner than this needs no "let me look" before it.
+const ACK_AFTER: u64 = 600;
+const BUSY_ACK: &str = "Okay, got it.";
+/// First those for a question, then those for a request.
+pub const ACKS: &[&str] = &[
+    "Let me look.",
+    "Let me check.",
+    "One moment.",
+    "Let me see.",
+    "Okay, on it.",
+    "Sure.",
+    "Got it.",
+    "Will do.",
+    BUSY_ACK,
+];
 const LONG_TASK: u64 = 20_000;
 /// Two halves of one sentence, split by a pause, need only one "okay".
 const ACK_GAP: u64 = 4_000;
@@ -24,6 +40,8 @@ const GOODBYE_LIMIT: u64 = 2_500;
 /// What the voice said this recently can come back through the microphone.
 const ECHO_LINES: usize = 4;
 
+const LOST_SOUND: &str = "The microphone or the loudspeaker is gone. Looking for another one.";
+const DEAF: &str = "I can't hear your microphone. Please check that OpenCode is allowed to use it.";
 const APPROVAL_REFUSAL: &str = "I can't take that by voice. Please use the buttons on your screen.";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -32,6 +50,8 @@ pub enum Input {
     Ready,
     SpeechStarted,
     Partial(String),
+    /// Everything said so far, in a pause that may or may not be the end.
+    Pause(String),
     Final(String),
     /// The sound that started was not speech.
     NoSpeech,
@@ -44,6 +64,11 @@ pub enum Input {
     PromptFailed,
     InterruptFailed,
     VoiceFailed(String),
+    SoundLost,
+    /// The call goes on with newly opened devices. What the old ones had not played is lost.
+    SoundBack,
+    /// Whether the microphone has delivered nothing at all since the call began.
+    Deaf(bool),
     Tick,
 }
 
@@ -86,15 +111,20 @@ pub struct Call {
     ahead: VecDeque<Line>,
     playing: bool,
     user_talking: bool,
+    /// The voice is held while the user talks.
+    held: bool,
     recent: VecDeque<String>,
     /// A request was sent and the session has not begun on it.
     awaiting: bool,
     prompted_at: Option<u64>,
-    /// Since the last request: the answer was heard, a remark filled the silence, the next is due.
+    /// When to say that a request was heard, and how.
+    ack: Option<(u64, &'static str)>,
+    /// Since the last request: the answer was heard, and so many remarks filled the silence.
     answered: bool,
-    remarked: bool,
-    next_remark: u64,
+    remarks: usize,
+    quiet_since: u64,
     lost: bool,
+    sound_lost: bool,
     ending: Option<u64>,
     user_caption: Option<u64>,
     phase: Option<(Phase, bool)>,
@@ -108,23 +138,33 @@ impl Call {
             Input::Ready => {
                 self.ready = true;
                 self.say(if self.tracker.working() {
-                    "Hi. I'm in the middle of something, but go ahead."
+                    "Hi, I'm in the middle of something, but go ahead."
                 } else {
-                    "Hi. What are we working on?"
+                    "Hi, what are we working on?"
                 });
             }
             Input::SpeechStarted => {
                 self.user_talking = true;
-                self.out.push(Effect::Pause);
+                self.hold(true);
             }
             Input::NoSpeech => self.listen_on(),
-            Input::Partial(text) => self.user_caption(&text, false),
+            Input::Partial(text) => {
+                self.user_caption(&text, false);
+                self.hold(true);
+            }
+            Input::Pause(text) => {
+                self.user_caption(&text, false);
+                // "Mhm" means go on. If more follows, the voice is held again.
+                if !text.is_empty() && self.speaking() && self.understood(&text) == Intent::Ignore {
+                    self.hold(false);
+                }
+            }
             Input::Final(text) => self.heard(&text),
             Input::PlayStarted(id) => self.play_started(id),
             Input::PlayDone(id) => {
                 self.ahead.retain(|line| line.id != id);
                 self.playing = false;
-                self.put_off_remark();
+                self.quiet_since = now;
             }
             Input::Mute(on) => self.muted = on,
             Input::Quiet => self.cut(),
@@ -139,6 +179,17 @@ impl Call {
                 self.out.push(Effect::Emit(Out::Error { message }));
                 self.out.push(Effect::End);
             }
+            Input::SoundLost => {
+                if !std::mem::replace(&mut self.sound_lost, true) {
+                    self.notice(LOST_SOUND);
+                }
+            }
+            Input::SoundBack => self.sound_back(),
+            Input::Deaf(true) => {
+                self.notice(DEAF);
+                self.say(DEAF);
+            }
+            Input::Deaf(false) => self.notice(""),
             Input::Tick => self.tick(),
         }
         if self.ending.is_some_and(|at| !self.speaking() || now >= at) {
@@ -169,11 +220,15 @@ impl Call {
 
     // ---- what the user says
 
-    fn heard(&mut self, text: &str) {
+    fn understood(&self, text: &str) -> Intent {
         let cx = Context { speaking: self.speaking(), working: self.working(), waiting: self.tracker.waiting() };
         let spoken = self.recent.iter().map(String::as_str).collect::<Vec<_>>().join(" ");
         let echo = cx.speaking && intent::looks_like_echo(text, &spoken);
-        let intent = if echo { Intent::Ignore } else { intent::route(text, cx) };
+        if echo { Intent::Ignore } else { intent::route(text, cx) }
+    }
+
+    fn heard(&mut self, text: &str) {
+        let intent = self.understood(text);
         if intent == Intent::Ignore {
             // Take back the caption of what turned out to be noise or the voice itself.
             if let Some(id) = self.user_caption.take() {
@@ -202,13 +257,23 @@ impl Call {
     fn prompt(&mut self, text: String) {
         let busy = self.working();
         let recent = self.prompted_at.is_some_and(|at| self.now.saturating_sub(at) < ACK_GAP);
+        let unheard = self.ack.is_some();
         self.prompted_at = Some(self.now);
         self.awaiting = true;
         self.begin_run();
+        if busy && !recent {
+            self.say(BUSY_ACK);
+        } else if !recent || unheard {
+            let first = if text.ends_with('?') { 0 } else { 4 };
+            self.ack = Some((self.now + ACK_AFTER, ACKS[first + self.last_id as usize % 4]));
+        }
         self.out.push(Effect::Prompt(text));
-        if !recent {
-            const ACKS: [&str; 4] = ["Will do.", "On it.", "Sure.", "Got it."];
-            self.say(if busy { "Okay, passing that on." } else { ACKS[self.last_id as usize % ACKS.len()] });
+    }
+
+    fn hold(&mut self, on: bool) {
+        if self.held != on {
+            self.held = on;
+            self.out.push(if on { Effect::Pause } else { Effect::Resume });
         }
     }
 
@@ -217,13 +282,31 @@ impl Call {
         self.queue.clear();
         self.silenced = true;
         self.playing = false;
+        self.ack = None;
         self.out.push(Effect::StopSpeaking);
+    }
+
+    fn sound_back(&mut self) {
+        if std::mem::take(&mut self.sound_lost) {
+            self.notice("");
+        }
+        // New numbers, because everything under the old ones is thrown away. Nothing is skipped.
+        let lines = std::mem::take(&mut self.ahead);
+        for line in lines.into_iter().rev() {
+            let id = self.id();
+            self.queue.push_front(Line { id, ..line });
+        }
+        self.playing = false;
+        self.out.push(Effect::StopSpeaking);
+        if self.held {
+            self.out.push(Effect::Pause);
+        }
     }
 
     fn listen_on(&mut self) {
         self.user_talking = false;
-        self.put_off_remark();
-        self.out.push(Effect::Resume);
+        self.quiet_since = self.now;
+        self.hold(false);
     }
 
     // ---- what the session does
@@ -258,6 +341,7 @@ impl Call {
             }
             ServerEvent::TextStarted => {
                 self.silenced = false;
+                self.ack = None;
                 self.chunker = Chunker::default();
                 self.part_len = 0;
                 if self.queue.iter().filter(|line| line.reply).count() > BACKLOG {
@@ -326,8 +410,8 @@ impl Call {
 
     fn begin_run(&mut self) {
         self.answered = false;
-        self.remarked = false;
-        self.next_remark = self.now + FIRST_REMARK;
+        self.remarks = 0;
+        self.quiet_since = self.now;
     }
 
     fn drop_replies(&mut self) {
@@ -392,23 +476,27 @@ impl Call {
 
     // ---- time
 
-    fn put_off_remark(&mut self) {
-        let quiet = if self.answered || self.remarked { NEXT_REMARK } else { FIRST_REMARK };
-        self.next_remark = self.now + quiet;
-    }
-
     fn tick(&mut self) {
         let quiet = self.ready && !self.speaking() && !self.user_talking;
-        if !quiet || !self.working() || self.tracker.waiting() || self.now < self.next_remark {
+        if !self.working() {
+            self.ack = None;
+        }
+        if !quiet || !self.working() || self.tracker.waiting() {
             return;
         }
-        let progress = self.tracker.progress();
-        if let Some(remark) = progress.or_else(|| (!self.answered && !self.remarked).then(|| "Still thinking.".into()))
+        if let Some((at, ack)) = self.ack
+            && self.now >= at
         {
-            self.say(&remark);
+            self.ack = None;
+            return self.say(ack);
         }
-        self.remarked = true;
-        self.put_off_remark();
+        let limit = REMARKS[self.remarks.max(usize::from(self.answered)).min(REMARKS.len() - 1)];
+        let limit = if self.tracker.news() { limit.min(NEWS) } else { limit };
+        if self.now - self.quiet_since >= limit {
+            let remark = self.tracker.progress();
+            self.say(&remark);
+            self.remarks += 1;
+        }
     }
 
     fn report_phase(&mut self) {
@@ -446,7 +534,7 @@ mod tests {
             let mut rig = Self { call: Call::default(), now: 0, hold: false, log: Vec::new() };
             rig.server(ServerEvent::Connected { working: false });
             rig.send(Input::Ready);
-            assert_eq!(rig.said(), ["Hi. What are we working on?"]);
+            assert_eq!(rig.said(), ["Hi, what are we working on?"]);
             rig.log.clear();
             rig
         }
@@ -534,7 +622,6 @@ mod tests {
         let mut rig = Rig::new();
         rig.user("What failed?");
         assert_eq!(rig.prompts(), ["What failed?"]);
-        assert_eq!(rig.said().len(), 1);
         rig.server(ServerEvent::Started);
         rig.server(ServerEvent::TextStarted);
         rig.server(ServerEvent::TextDelta("The login test failed. It".into()));
@@ -555,21 +642,74 @@ mod tests {
         assert!(rig.has(&Effect::StopSpeaking));
         assert_eq!(rig.prompts(), ["Also check the docs."]);
         rig.server(ServerEvent::TextDelta(" is not. Five is not. ".into()));
-        assert_eq!(rig.said(), ["Okay, passing that on."]);
+        assert_eq!(rig.said(), ["Okay, got it."]);
         rig.hold = false;
         rig.reply("Now the docs.");
         assert_eq!(rig.said(), ["Now the docs."]);
     }
 
     #[test]
-    fn the_first_stop_quiets_the_voice_and_the_second_stops_the_work() {
+    fn stop_ends_the_voice_and_the_work_at_once() {
         let mut rig = Rig::working();
         rig.hold = true;
         rig.reply("First sentence here. Second sentence here.");
         rig.user("Stop.");
-        assert!(rig.has(&Effect::StopSpeaking) && !rig.has(&Effect::Interrupt));
-        rig.user("Stop.");
-        assert!(rig.has(&Effect::Interrupt));
+        assert!(rig.has(&Effect::StopSpeaking) && rig.has(&Effect::Interrupt));
+        rig.said();
+        rig.server(ServerEvent::Interrupted { by_user: true });
+        assert_eq!(rig.said(), ["Stopped."]);
+    }
+
+    #[test]
+    fn the_voice_goes_on_after_mhm_and_is_held_again_when_more_follows() {
+        let mut rig = Rig::working();
+        rig.hold = true;
+        rig.reply("First sentence here. Second sentence here.");
+        rig.send(Input::SpeechStarted);
+        rig.log.clear();
+        rig.send(Input::Pause("Mhm.".into()));
+        assert!(rig.has(&Effect::Resume));
+        rig.log.clear();
+        rig.send(Input::Partial("Mhm, but what about".into()));
+        assert!(rig.has(&Effect::Pause) && !rig.has(&Effect::StopSpeaking));
+    }
+
+    #[test]
+    fn a_quick_answer_is_not_announced_and_a_slow_one_is() {
+        let mut rig = Rig::new();
+        rig.user("What failed?");
+        rig.wait(300);
+        rig.server(ServerEvent::Started);
+        rig.reply("The login test.");
+        rig.wait(1_000);
+        assert_eq!(rig.said(), ["The login test."]);
+        rig.server(ServerEvent::Succeeded);
+
+        rig.now += ACK_GAP;
+        rig.user("And why?");
+        rig.wait(1_000);
+        assert_eq!(rig.said().len(), 1);
+        rig.wait(1_000);
+        assert!(rig.said().is_empty());
+    }
+
+    #[test]
+    fn other_devices_take_over_where_the_old_ones_stopped() {
+        let mut rig = Rig::working();
+        rig.hold = true;
+        rig.reply("One is here. Two is here. Three is here.");
+        assert_eq!(rig.said(), ["One is here.", "Two is here."]);
+        let done = rig.call.ahead[0].id;
+        rig.send(Input::PlayStarted(done));
+        rig.send(Input::PlayDone(done));
+        rig.said();
+        rig.send(Input::SoundLost);
+        rig.send(Input::SoundLost);
+        rig.send(Input::SoundBack);
+        assert_eq!(rig.said(), ["Two is here.", "Three is here."]);
+        let notices = rig.log.iter().filter(|effect| matches!(effect, Effect::Emit(Out::Notice { .. })));
+        assert_eq!(notices.count(), 2);
+        assert!(rig.call.ahead.iter().all(|line| line.id > done + 2));
     }
 
     #[test]
@@ -634,20 +774,19 @@ mod tests {
     }
 
     #[test]
-    fn fills_a_long_silence_without_nagging() {
+    fn fills_a_long_silence_less_and_less_often() {
         let mut rig = Rig::new();
-        for request in ["Refactor the parser.", "Now the lexer."] {
-            rig.user(request);
-            rig.server(ServerEvent::Started);
-            rig.said();
-            rig.wait(30_000);
-            assert_eq!(rig.said(), ["Still thinking."]);
-            rig.tool("grep", serde_json::json!({}));
-            rig.wait(120_000);
-            assert_eq!(rig.said(), ["Still going. I'm searching the code."]);
-            rig.reply("It is done.");
-            rig.server(ServerEvent::Succeeded);
-        }
+        rig.user("Refactor the parser.");
+        rig.server(ServerEvent::Started);
+        rig.wait(1_000);
+        rig.said();
+        rig.wait(8_000);
+        assert_eq!(rig.said(), ["Still thinking."]);
+        rig.tool("grep", serde_json::json!({}));
+        rig.wait(12_000);
+        assert_eq!(rig.said(), ["I'm searching the code now."]);
+        rig.wait(120_000);
+        assert_eq!(rig.said(), ["Still searching the code."; 3]);
     }
 
     #[test]

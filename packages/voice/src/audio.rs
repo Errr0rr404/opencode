@@ -3,6 +3,7 @@
 pub mod device;
 pub mod ear;
 pub mod player;
+mod room;
 
 /// What the recogniser hears.
 pub const HEAR_RATE: u32 = 16_000;

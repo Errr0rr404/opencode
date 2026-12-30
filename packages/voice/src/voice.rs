@@ -8,6 +8,7 @@ mod speaker;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 
+use crate::audio::ear::Heard;
 use crate::models::Models;
 
 pub enum Event {
@@ -15,6 +16,8 @@ pub enum Event {
     /// Always followed by `Final` or `NoSpeech`.
     SpeechStarted,
     Partial(String),
+    /// Everything said so far, read in a pause that may or may not be the end.
+    Pause(String),
     Final(String),
     NoSpeech,
     /// Speech for the line `id` at `audio::SAY_RATE`. Ids only grow.
@@ -38,7 +41,7 @@ struct Line {
 }
 
 pub struct Voice {
-    frames: mpsc::Sender<Vec<f32>>,
+    frames: mpsc::Sender<Heard>,
     lines: mpsc::Sender<Line>,
     /// Counts the times the voice was stopped; speech made for an older count is thrown away.
     stops: Arc<AtomicU64>,
@@ -46,7 +49,8 @@ pub struct Voice {
 
 impl Voice {
     /// Loads the models in the background and reports `Ready`.
-    pub fn start(models: &Models, report: Report) -> Result<Self, String> {
+    /// What is said `often` is made ahead, so that it can be heard at once.
+    pub fn start(models: &Models, often: &'static [&'static str], report: Report) -> Result<Self, String> {
         if models.missing_bytes() > 0 {
             return Err("The voice models are not on this computer yet.".into());
         }
@@ -65,7 +69,7 @@ impl Voice {
             match (listener, speaker) {
                 (Ok(listener), Ok(speaker)) => {
                     let speaker_report = report.clone();
-                    std::thread::spawn(move || speaker.run(&lines_rx, &speaker_stops, &speaker_report));
+                    std::thread::spawn(move || speaker.run(&lines_rx, often, &speaker_stops, &speaker_report));
                     // What was said while the models were loading is not an answer to anything.
                     while frames_rx.try_recv().is_ok() {}
                     report(Event::Ready);
@@ -77,7 +81,7 @@ impl Voice {
         Ok(Self { frames, lines, stops })
     }
 
-    pub fn hear(&self, frame: Vec<f32>) {
+    pub fn hear(&self, frame: Heard) {
         let _ = self.frames.send(frame);
     }
 

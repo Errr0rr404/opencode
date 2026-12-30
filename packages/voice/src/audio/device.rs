@@ -6,8 +6,9 @@ use std::time::Duration;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, Sample, SampleFormat, SizedSample, Stream, StreamConfig, SupportedStreamConfig};
 
-use super::ear::Ear;
+use super::ear::{Ear, Heard};
 use super::player::{Played, Player};
+use super::room;
 
 enum Sound {
     Speaker(Vec<f32>),
@@ -17,16 +18,24 @@ enum Sound {
 /// Keeps the devices open. Dropping it closes them, and with that the microphone light goes out.
 pub struct Devices {
     pub player: Player,
-    _streams: [Stream; 2],
+    /// The devices the system had chosen for sound when these were opened.
+    chosen: Option<Chosen>,
+    _sound: Box<dyn std::any::Any>,
 }
 
 impl Devices {
     /// `failed` is called when a device goes away in the middle of a call.
     pub fn open(
         played: impl FnMut(Played) + Send + 'static,
-        mut hear: impl FnMut(&[f32]) + Send + 'static,
+        mut hear: impl FnMut(Heard) + Send + 'static,
         failed: impl Fn(String) + Send + Clone + 'static,
     ) -> Result<Self, String> {
+        if let Ok(address) = std::env::var(room::ROOM) {
+            let player = Player::new(room::RATE, played);
+            let room = room::enter(&address, player.clone(), hear, failed)?;
+            return Ok(Self { player, chosen: None, _sound: Box::new(room) });
+        }
+        let chosen = chosen();
         let host = cpal::default_host();
         let speaker = host.default_output_device().ok_or("No loudspeaker or headphones were found.")?;
         let mic = host.default_input_device().ok_or("No microphone was found.")?;
@@ -56,8 +65,21 @@ impl Devices {
         out.play()
             .and_then(|()| input.play())
             .map_err(|error| format!("The sound devices can't be started: {error}"))?;
-        Ok(Self { player, _streams: [out, input] })
+        Ok(Self { player, chosen, _sound: Box::new([out, input]) })
     }
+
+    /// Headphones were put on or taken off: sound should now go through other devices.
+    pub fn outdated(&self) -> bool {
+        self.chosen.is_some() && chosen().is_some_and(|now| self.chosen.as_ref() != Some(&now))
+    }
+}
+
+type Chosen = (cpal::DeviceId, cpal::DeviceId);
+
+/// Nothing while one of them is missing, as in the middle of a change.
+fn chosen() -> Option<Chosen> {
+    let host = cpal::default_host();
+    Some((host.default_output_device()?.id().ok()?, host.default_input_device()?.id().ok()?))
 }
 
 fn stream_error(what: &'static str, failed: impl Fn(String)) -> impl FnMut(cpal::Error) {

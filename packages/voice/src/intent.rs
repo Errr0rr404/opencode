@@ -38,10 +38,11 @@ pub fn route(heard: &str, cx: Context) -> Intent {
     if is(QUIET) {
         return Intent::Quiet;
     }
-    if is(STOP) {
-        return match (cx.speaking, cx.working) {
-            (true, _) => Intent::Quiet,
-            (false, true) => Intent::StopTask,
+    // Said over a loud voice, a short "stop" is often read as "stock" or "stump".
+    if is(STOP) || (cx.speaking && nearly_stop(&bare)) {
+        return match (cx.working, cx.speaking) {
+            (true, _) => Intent::StopTask,
+            (false, true) => Intent::Quiet,
             (false, false) => Intent::Ignore,
         };
     }
@@ -52,7 +53,7 @@ pub fn route(heard: &str, cx: Context) -> Intent {
         return Intent::Status;
     }
     // "Um" is noise; so are "okay" and "thanks" while the voice talks or the session works.
-    if plain.split(' ').all(|word| word.is_empty() || FILLERS.contains(&word)) {
+    if plain.split(' ').all(filler) {
         return Intent::Ignore;
     }
     if cx.waiting {
@@ -134,12 +135,21 @@ const STATUS: &[&str] = &[
     "what's taking so long",
     "what have you done so far",
 ];
-const FILLERS: &[&str] =
-    &["um", "uh", "uhm", "umm", "hmm", "mm", "mhm", "hm", "ah", "oh", "er", "eh", "huh", "erm", "mmm"];
+const FILLERS: &[&str] = &["ah", "oh", "er", "eh", "erm"];
 const POLITE: &[&str] = &[
     "okay", "ok", "so", "well", "please", "thanks", "hey", "alright", "right", "yeah", "cool", "great", "nice", "now",
     "just", "actually", "sorry", "and", "yep",
 ];
+
+/// "Mhm" is written in many ways, "M H N" among them.
+fn filler(word: &str) -> bool {
+    word.chars().all(|char| "mhnu".contains(char)) || FILLERS.contains(&word)
+}
+
+fn nearly_stop(bare: &str) -> bool {
+    let word = [" it", " that", " in"].iter().find_map(|end| bare.strip_suffix(end)).unwrap_or(bare);
+    word == "top" || (word.starts_with("st") && word.len() <= 5 && !word.contains(' '))
+}
 
 fn normalise(text: &str) -> String {
     let lower = text.to_lowercase().replace('’', "'");
@@ -150,7 +160,7 @@ fn normalise(text: &str) -> String {
 /// Drops the padding at both ends: "Okay, so what are you doing now, please?"
 fn strip_politeness(plain: &str) -> String {
     let mut words: Vec<&str> = plain.split(' ').collect();
-    let drop = |word: &&str| FILLERS.contains(word) || POLITE.contains(word);
+    let drop = |word: &&str| filler(word) || POLITE.contains(word);
     loop {
         if words.ends_with(&["thank", "you"]) {
             words.truncate(words.len() - 2);
@@ -215,17 +225,28 @@ mod tests {
     }
 
     #[test]
-    fn stop_means_the_voice_first_and_the_work_second() {
-        assert_eq!(route("Stop.", SPEAKING), Intent::Quiet);
+    fn stop_ends_the_work_or_else_the_voice() {
+        assert_eq!(route("Stop.", SPEAKING), Intent::StopTask);
         assert_eq!(route("Stop.", WORKING), Intent::StopTask);
+        assert_eq!(route("Stop.", Context { working: false, ..SPEAKING }), Intent::Quiet);
+        assert_eq!(route("Stop talking.", SPEAKING), Intent::Quiet);
         assert_eq!(route("Stop.", IDLE), Intent::Ignore);
         assert_eq!(route("Okay, cancel that.", SPEAKING), Intent::StopTask);
         assert_eq!(route("Okay thanks, bye!", IDLE), Intent::HangUp);
     }
 
     #[test]
+    fn a_misread_stop_counts_only_over_the_voice() {
+        for text in ["Stock.", "Stump.", "Still it."] {
+            assert_eq!(route(text, SPEAKING), Intent::StopTask, "{text}");
+            assert_eq!(route(text, WORKING), Intent::Prompt(text.into()), "{text}");
+        }
+        assert!(matches!(route("Start the server.", SPEAKING), Intent::Prompt(_)));
+    }
+
+    #[test]
     fn listening_noises_do_not_interrupt() {
-        for text in ["Mm.", "Okay.", "Right, yeah.", "", "Thank you."] {
+        for text in ["Mm.", "M H N", "Mm-hmm.", "Okay.", "Right, yeah.", "", "Thank you."] {
             assert_eq!(route(text, SPEAKING), Intent::Ignore, "{text}");
         }
         // With nothing going on, "yeah" can be the answer to what the session just asked.

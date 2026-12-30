@@ -14,6 +14,7 @@ use sherpa_onnx::{
 use super::endpoint::patience_ms;
 use super::{Event, Report};
 use crate::audio::HEAR_RATE;
+use crate::audio::ear::Heard;
 
 const WINDOW: usize = 512;
 /// The detector needs a moment to notice speech; the first sound of a word is in what came before.
@@ -132,7 +133,8 @@ impl Listener {
                 model: Some(vad.into()),
                 threshold: 0.5,
                 min_silence_duration: NOTICE_SECONDS,
-                min_speech_duration: 0.1,
+                // A short "stop" said over the voice has little more than this.
+                min_speech_duration: 0.04,
                 window_size: WINDOW as i32,
                 max_speech_duration: 1_000.0,
             },
@@ -145,16 +147,17 @@ impl Listener {
         Ok(Self { vad, turns: Turns { captions, finals: Reader::start(recognizer), report } })
     }
 
-    pub fn run(self, frames: &mpsc::Receiver<Vec<f32>>) {
-        let mut waiting: Vec<f32> = Vec::new();
+    pub fn run(self, frames: &mpsc::Receiver<Heard>) {
+        let (mut noticing, mut waiting): (Vec<f32>, Vec<f32>) = Default::default();
         let mut before: Vec<f32> = Vec::new();
         let mut turn: Option<Turn> = None;
         let mut next = 0u64;
         for frame in frames {
-            waiting.extend(frame);
+            noticing.extend(frame.notice);
+            waiting.extend(frame.read);
             while waiting.len() >= WINDOW {
                 let window: Vec<f32> = waiting.drain(..WINDOW).collect();
-                self.vad.accept_waveform(&window);
+                self.vad.accept_waveform(&noticing.drain(..WINDOW).collect::<Vec<f32>>());
                 while !self.vad.is_empty() {
                     self.vad.pop();
                 }
@@ -215,7 +218,7 @@ impl Turns {
         }
         while let Ok((id, text, _)) = self.finals.done.try_recv() {
             if turn.reading == Some(id) {
-                (self.report)(Event::Partial(turn.joined(&text)));
+                (self.report)(Event::Pause(turn.joined(&text)));
                 turn.read = Some(text);
             }
         }
@@ -331,7 +334,7 @@ mod tests {
         rig.feed(true, 1_000);
         rig.feed(false, 100);
         rig.read("Run the tests and");
-        assert!(!rig.feed(false, 700));
+        assert!(!rig.feed(false, 1_700));
         assert!(rig.feed(false, 500));
     }
 

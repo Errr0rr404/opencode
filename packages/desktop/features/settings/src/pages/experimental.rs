@@ -157,7 +157,7 @@ pub fn view<H: SettingsHost + PopupHost + 'static>(s: &H, p: &Pal) -> El {
     #[cfg(not(target_arch = "wasm32"))]
     if s.settings().voice_calls() && s.voice_calls_available() {
         let delete = super::ghost_button::<H>(p, "voice-models-delete", t!("rune.settings.voiceModels.delete"), None, false, true, |host, tx| host.remove_voice_models(tx));
-        rows.push(("settings-voice-models", crate::setting(p, "settings-voice-models", t!("rune.settings.voiceModels.title"), t!("rune.settings.voiceModels.description"), delete)));
+        tools.push(("settings-voice-models", crate::setting(p, "settings-voice-models", t!("rune.settings.voiceModels.title"), t!("rune.settings.voiceModels.description"), delete)));
     }
     let developer = s.developer_section(p).map(|section| super::revealable(s, p, "record-glitches", 0.0, section));
     let body = col()

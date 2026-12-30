@@ -193,14 +193,19 @@ impl Tracker {
         text
     }
 
-    /// A short remark for a long silence, or nothing when it would only repeat the last one.
-    pub fn progress(&mut self) -> Option<String> {
-        let doing = self.doing()?.to_string();
+    /// Something is being done that no remark has mentioned.
+    pub fn news(&self) -> bool {
+        self.doing().is_some_and(|doing| doing != self.reported)
+    }
+
+    /// A short remark for a long silence.
+    pub fn progress(&mut self) -> String {
+        let Some(doing) = self.doing().map(str::to_string) else { return "Still thinking.".into() };
         if doing == self.reported {
-            return None;
+            return format!("Still {doing}.");
         }
         self.reported.clone_from(&doing);
-        Some(format!("Still going. I'm {doing}."))
+        format!("I'm {doing} now.")
     }
 
     fn doing(&self) -> Option<&str> {
@@ -302,13 +307,15 @@ mod tests {
     }
 
     #[test]
-    fn progress_is_said_once_per_activity() {
+    fn a_remark_says_what_is_new_or_that_it_still_goes_on() {
         let mut t = Tracker::default();
         t.apply(&ServerEvent::Started, 0);
-        assert_eq!(t.progress(), None);
+        assert_eq!(t.progress(), "Still thinking.");
         call(&mut t, "a", "grep", json!({}), 1);
-        assert_eq!(t.progress().as_deref(), Some("Still going. I'm searching the code."));
-        assert_eq!(t.progress(), None);
+        assert!(t.news());
+        assert_eq!(t.progress(), "I'm searching the code now.");
+        assert!(!t.news());
+        assert_eq!(t.progress(), "Still searching the code.");
     }
 
     #[test]

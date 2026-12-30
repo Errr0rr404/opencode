@@ -5,6 +5,8 @@
 
 const COMPLETE_MS: u64 = 450;
 const OPEN_MS: u64 = 1_100;
+/// For somebody who stopped in the middle of a phrase to think.
+const HANGING_MS: u64 = 2_000;
 
 /// Words nobody ends a request with, full stop or not.
 const OPEN: &[&str] = &[
@@ -16,9 +18,6 @@ const OPEN: &[&str] = &[
 /// How much silence ends the turn after `text`.
 pub fn patience_ms(text: &str) -> u64 {
     let text = text.trim();
-    if text.ends_with("...") || !text.ends_with(['.', '?', '!']) {
-        return OPEN_MS;
-    }
     let last = text
         .rsplit(char::is_whitespace)
         .next()
@@ -26,7 +25,10 @@ pub fn patience_ms(text: &str) -> u64 {
         .trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
         .to_lowercase();
     // "What is it for?" is complete: the voice went up at the end.
-    if !text.ends_with('?') && OPEN.contains(&last.as_str()) { OPEN_MS } else { COMPLETE_MS }
+    if !text.ends_with('?') && OPEN.contains(&last.as_str()) {
+        return HANGING_MS;
+    }
+    if text.ends_with("...") || !text.ends_with(['.', '?', '!']) { OPEN_MS } else { COMPLETE_MS }
 }
 
 #[cfg(test)]
@@ -37,8 +39,8 @@ mod tests {
     fn waits_longer_for_an_open_sentence() {
         assert_eq!(patience_ms("Fix the login page."), COMPLETE_MS);
         assert_eq!(patience_ms("What is this?"), COMPLETE_MS);
-        assert_eq!(patience_ms("Fix the login page and"), OPEN_MS);
-        assert_eq!(patience_ms("Could you look at the."), OPEN_MS);
+        assert_eq!(patience_ms("Fix the login page and"), HANGING_MS);
+        assert_eq!(patience_ms("Could you look at the."), HANGING_MS);
         assert_eq!(patience_ms("First the tests,"), OPEN_MS);
         assert_eq!(patience_ms("I would like to set up a joint account"), OPEN_MS);
         assert_eq!(patience_ms("What is it for?"), COMPLETE_MS);

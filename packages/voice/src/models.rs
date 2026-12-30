@@ -18,20 +18,21 @@ struct File {
     sha256: &'static str,
 }
 
-/// NVIDIA Parakeet TDT 110M, English, CC-BY-4.0. Its int8 export is published only as an archive.
+/// NVIDIA Parakeet TDT 0.6B v2, English, CC-BY-4.0. Its int8 export is published only as an archive.
 const STT: File = File {
     name: "stt/archive.tar.bz2",
-    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2",
-    bytes: 108_035_095,
-    sha256: "f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b",
+    url: "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2",
+    bytes: 482_423_982,
+    sha256: "32138e576b4f074155bb3c51f3a7c242c741948b5fce2c6e670cfbf43ccd4775",
 };
 
 /// What is used of that archive, as it lies in `stt/`.
-const STT_FILES: [(&str, u64); 4] = [
-    ("encoder.int8.onnx", 131_113_202),
-    ("decoder.int8.onnx", 3_955_863),
-    ("joiner.int8.onnx", 1_411_403),
-    ("tokens.txt", 9_953),
+const STT_FILES: [(&str, u64); 5] = [
+    ("encoder.int8.onnx", 42_502_569),
+    ("encoder.int8.weights", 609_820_416),
+    ("decoder.int8.onnx", 7_257_753),
+    ("joiner.int8.onnx", 1_739_080),
+    ("tokens.txt", 9_384),
 ];
 
 macro_rules! tts {
@@ -208,7 +209,7 @@ impl Models {
         std::fs::rename(&part, &path).map_err(disk)
     }
 
-    /// Takes the four model files out of the checked archive and deletes it.
+    /// Takes the model files out of the checked archive and deletes it.
     fn unpack(&self) -> std::io::Result<()> {
         let archive = self.dir.join(STT.name);
         let mut entries = tar::Archive::new(bzip2::read::BzDecoder::new(std::fs::File::open(&archive)?));
