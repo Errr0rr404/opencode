@@ -199,9 +199,10 @@ impl crate::Settings {
         self.snooze_tabs.unwrap_or(false)
     }
 
-    /// Experimental › Voice calls: a call button beside the message box (off by default).
+    /// Experimental › Voice calls: a call button beside the message box (on unless switched off;
+    /// a build without the voice engine shows neither the button nor this setting).
     pub fn voice_calls(&self) -> bool {
-        self.voice_calls.unwrap_or(false)
+        self.voice_calls.unwrap_or(true)
     }
 
     /// Experimental › New Code Mode timeline (`general.newCodeModeTimeline`, `opencode#67515`):

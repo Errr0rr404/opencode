@@ -104,7 +104,7 @@ pub struct Settings {
     /// Experimental › Snooze tabs (`snoozeTabs`, Rune's own, off by default): a tab's menu puts it
     /// away for a while and it comes back on its own (`apps/desktop/src/shell/tabs/snooze`).
     pub snooze_tabs: Option<bool>,
-    /// Experimental › Voice calls (`voiceCalls`, Rune's own, off by default): a call button beside
+    /// Experimental › Voice calls (`voiceCalls`, Rune's own, on by default): a call button beside
     /// the message box.
     pub voice_calls: Option<bool>,
     /// Flatten Code Mode scripts into native rows (`newCodeModeTimeline`, default true, `opencode#67515`).
