@@ -111,6 +111,8 @@ pub struct Call {
     ahead: VecDeque<Line>,
     playing: bool,
     user_talking: bool,
+    /// The user began this turn while the voice was speaking.
+    talked_over: bool,
     /// The voice is held while the user talks.
     held: bool,
     recent: VecDeque<String>,
@@ -145,6 +147,7 @@ impl Call {
             }
             Input::SpeechStarted => {
                 self.user_talking = true;
+                self.talked_over = self.playing;
                 self.hold(true);
             }
             Input::NoSpeech => self.listen_on(),
@@ -224,7 +227,13 @@ impl Call {
         let cx = Context { speaking: self.speaking(), working: self.working(), waiting: self.tracker.waiting() };
         let spoken = self.recent.iter().map(String::as_str).collect::<Vec<_>>().join(" ");
         let echo = cx.speaking && intent::looks_like_echo(text, &spoken);
-        if echo { Intent::Ignore } else { intent::route(text, cx) }
+        if echo {
+            return Intent::Ignore;
+        }
+        let intent = intent::route(text, cx);
+        // The canceller is still getting to know the room, and lets a scrap of the greeting through.
+        let greeted = self.prompted_at.is_none() && self.talked_over && !text.trim().contains(' ');
+        if greeted && matches!(intent, Intent::Prompt(_)) { Intent::Ignore } else { intent }
     }
 
     fn heard(&mut self, text: &str) {
@@ -726,6 +735,30 @@ mod tests {
             assert!(rig.has(&Effect::Resume) && !rig.has(&Effect::StopSpeaking), "{text}");
             assert!(rig.prompts().is_empty());
         }
+    }
+
+    #[test]
+    fn a_scrap_of_the_greeting_is_not_a_request() {
+        let greeting = || {
+            let mut rig = Rig { call: Call::default(), now: 0, hold: true, log: Vec::new() };
+            rig.server(ServerEvent::Connected { working: false });
+            rig.send(Input::Ready);
+            let id = rig.call.ahead[0].id;
+            rig.send(Input::PlayStarted(id));
+            rig.send(Input::SpeechStarted);
+            rig.send(Input::PlayDone(id));
+            rig
+        };
+        for text in ["But", "Working."] {
+            let mut rig = greeting();
+            rig.send(Input::Final(text.into()));
+            assert!(rig.prompts().is_empty(), "{text}");
+            rig.user("Tests.");
+            assert_eq!(rig.prompts(), ["Tests."]);
+        }
+        let mut rig = greeting();
+        rig.send(Input::Final("Run the tests.".into()));
+        assert_eq!(rig.prompts(), ["Run the tests."]);
     }
 
     #[test]

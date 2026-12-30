@@ -56,6 +56,10 @@ pub fn route(heard: &str, cx: Context) -> Intent {
     if plain.split(' ').all(filler) {
         return Intent::Ignore;
     }
+    // Left over from the voice itself, or somebody who broke off. Nobody can act on "but".
+    if LOOSE.contains(&plain.as_str()) {
+        return Intent::Ignore;
+    }
     if cx.waiting {
         return Intent::Decision;
     }
@@ -136,6 +140,11 @@ const STATUS: &[&str] = &[
     "what have you done so far",
 ];
 const FILLERS: &[&str] = &["ah", "oh", "er", "eh", "erm"];
+/// Words that mean nothing alone.
+const LOOSE: &[&str] = &[
+    "a", "an", "the", "and", "but", "or", "so", "if", "of", "to", "in", "on", "at", "as", "by", "for", "from", "with",
+    "is", "are", "was", "be", "it", "its", "it's", "i", "i'm", "we", "you", "they", "that", "this", "there",
+];
 const POLITE: &[&str] = &[
     "okay", "ok", "so", "well", "please", "thanks", "hey", "alright", "right", "yeah", "cool", "great", "nice", "now",
     "just", "actually", "sorry", "and", "yep",
