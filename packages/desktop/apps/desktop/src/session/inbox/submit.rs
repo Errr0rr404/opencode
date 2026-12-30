@@ -11,6 +11,7 @@ use rune::machine::{Attempt, Effects, Seq};
 
 use crate::connect::ConnectHost;
 use crate::connect::picker_reads::DraftChoices;
+use crate::pickers::PickerHost as _;
 use crate::send::SubmitMode;
 use crate::{App, Route};
 
@@ -165,6 +166,50 @@ impl Submit {
 }
 
 impl App {
+    /// Match official `packages/app/src/composer/submit.ts`: block live non-slash, non-shell
+    /// prompts when no available model is selected so the composer stays intact and no empty
+    /// session starts. A send that may wait for a new session's choices is held in `hold`.
+    pub(crate) fn choices_ready(&mut self, hold: Option<SubmitMode>, tx: &mut Tx) -> bool {
+        if matches!(*self.route, Route::Draft(_)) && !self.draft_dir().is_empty() {
+            use crate::connect::PickerList;
+            use crate::connect::picker_reads::ensure_active;
+            // A deliberate send can recover a failed cold read. A held send only
+            // re-enters here once both lists are ready, never on another failure.
+            ensure_active(self, &[PickerList::Models, PickerList::Agents], true, tx);
+            match (self.picker_reads().draft_choices(self.draft_dir()), hold) {
+                (DraftChoices::Ready, _) => {}
+                (DraftChoices::Loading, Some(mode)) => {
+                    self.hold_for_catalog(mode, tx);
+                    return false;
+                }
+                (DraftChoices::Unavailable, _) => {
+                    crate::submit::choices_failed(self);
+                    return false;
+                }
+                (DraftChoices::Loading, None) => {
+                    crate::status_toast::say(self, opencode_i18n::t!("common.loading"), opencode_i18n::t!("provider.connect.console.modelsLoading"));
+                    return false;
+                }
+            }
+        }
+        if !self.model_ready() {
+            crate::status_toast::say(
+                self,
+                opencode_i18n::t!("prompt.toast.modelAgentRequired.title"),
+                opencode_i18n::t!("prompt.toast.modelAgentRequired.description"),
+            );
+            return false;
+        }
+        true
+    }
+
+    /// Whether a model is picked that the server has.
+    pub(crate) fn model_ready(&self) -> bool {
+        let resolved = self.picked_choice().1.unwrap_or_else(|| self.selection().model);
+        let pickers = &self.composer_ext.pickers;
+        !resolved.id.is_empty() && (!pickers.models_loaded() || pickers.is_model_available(&resolved))
+    }
+
     pub(crate) fn hold_for_catalog(&mut self, mode: SubmitMode, tx: &mut Tx) {
         // Network retries can run indefinitely. Never send an old draft on a later reconnect.
         const LIMIT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -181,9 +226,16 @@ impl App {
         sync_wake(self, tx);
     }
 
+    /// Whether the session can't take a prompt yet: it opens, or it starts empty and the server
+    /// may not have it.
+    fn still_opening(&self) -> bool {
+        rune::Tracked::untracked(&self.opening).is_some()
+            || matches!(rune::Tracked::untracked(&self.route), Route::Session { id, .. } if rune::Tracked::untracked(&self.queue.starts).has_empty(id))
+    }
+
     /// Holds a send pressed while the session opens. True when it was held.
     pub(crate) fn hold_submit(&mut self, mode: SubmitMode) -> bool {
-        if self.opening.is_none() {
+        if !self.still_opening() {
             return false;
         }
         let event = Event::Pressed {
@@ -221,7 +273,7 @@ pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
             if draft == &rune::Tracked::untracked(&s.composer).text
                 && route == rune::Tracked::untracked(&s.route)
                 && *stamp == current_stamp
-                && rune::Tracked::untracked(&s.opening).is_some()
+                && s.still_opening()
             {
                 return false;
             }
@@ -244,13 +296,13 @@ pub fn poll(s: &mut App, tx: &mut Tx) -> bool {
                 choices_failed(s);
                 return true;
             }
-            if choices == DraftChoices::Loading || rune::Tracked::untracked(&s.opening).is_some() {
+            if choices == DraftChoices::Loading || s.still_opening() {
                 sync_wake(s, tx);
                 return false;
             }
         }
     }
-    let event = Event::Settled { draft: &s.composer.text, route: &s.route, stamp: current_stamp, opening: s.opening.is_some() };
+    let event = Event::Settled { draft: &s.composer.text, route: &s.route, stamp: current_stamp, opening: s.still_opening() };
     let mut sent = false;
     for effect in s.queue.submit.step(event) {
         let Effect::Submit { mode } = effect;
